@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Man pages and shell completions: stage, syntax, sync, install/uninstall."""
 
 from __future__ import annotations

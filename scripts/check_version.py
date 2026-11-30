@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Check that zeile's hand-maintained version copies agree.
 
 The application intentionally remains a dependency-light script rather than a

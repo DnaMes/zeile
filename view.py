@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The boundary between zeile and the toolkit's web view.
 
 A shell (zeile.py today; a pywebview shell for Windows and macOS later) owns the

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Unit checks for the Flatpak sandbox integration scripts (no flatpak, no display)."""
 
 from __future__ import annotations

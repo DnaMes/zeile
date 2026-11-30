@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Packaging pin files must agree (network check is scripts/verify_packaging_pins.py)."""
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 # German translations for zeile package.
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 # This file is distributed under the same license as the zeile package.
 # erdlabs, 2026.
 #

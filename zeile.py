@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The Linux shell for zeile: a GTK4 window around a WebKitGTK view.
 
 This file owns everything that is GTK: the window, the header bar, the search

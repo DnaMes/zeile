@@ -321,7 +321,7 @@ logo are the author's own work.
 
 ## Licence
 
-GPL-3.0-or-later. Copyright (c) 2026 erdlabs.
+GPL-3.0-or-later. Copyright (C) 2026 André Semek (erdlabs).
 
 See also: [CHANGELOG.md](CHANGELOG.md), [PRIVACY.md](PRIVACY.md),
 [SECURITY.md](SECURITY.md).

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The Linux backend of `view.DocumentView`: a WebKitGTK 6.0 WebView."""
 
 from __future__ import annotations

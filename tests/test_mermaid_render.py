@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Tests for mermaid_render._strip_script_vectors and mmdc failure paths.
 
 The SVG mmdc produces reaches the page un-sanitized (injected after nh3's

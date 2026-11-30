@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Headless GUI verification matrix for zeile.
 
 Run inside a headless wlroots compositor (see tests/test_headless_gui.py for

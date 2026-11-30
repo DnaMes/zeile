@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Launch sequence: phase plan, fade curve, once-flag persistence, version placement.
 
 Pure-function checks, no display needed. The widget behaviour (skip by key or

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Make the repo root importable so tests can `import zeile`/`markdown_ext`.
 
 These aren't a packaged module (they're scripts shipped next to each other,

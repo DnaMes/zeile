@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The launch sequence: which logo frame plays when, and how it fades.
 
 Pure planning code, kept out of the GTK shell so a Windows or macOS shell can

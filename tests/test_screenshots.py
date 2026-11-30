@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """write_png must fail loudly when a screenshot cannot actually be written.
 
 The GTK renderer's save_to_png quietly returns False on failure, so the helper

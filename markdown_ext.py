@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Custom python-markdown preprocessor for ```mermaid fences.
 
 Replaces the old approach: extracting fences from the raw source string

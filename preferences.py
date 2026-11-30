@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Settings and option tables: what zeile remembers between runs.
 
 Platform-neutral on purpose -- the settings file is the one piece of state a

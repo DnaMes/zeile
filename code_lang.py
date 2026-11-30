@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Rule-based language detection for unlabeled fenced code blocks.
 
 Pygments' own guess_lexer()/analyse_text() turned out to be unusable for the

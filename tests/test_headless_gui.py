@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Pytest wrapper for the headless GUI matrix (tests/headless_gui.py).
 
 Runs the full GTK/WebKit widget verification inside a headless cage

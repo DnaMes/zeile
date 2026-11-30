@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Render README screenshots of the real viewer window, headless.
 
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \\

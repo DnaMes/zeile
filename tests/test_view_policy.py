@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The link policy every web view backend enforces (view.decide), and that it ships."""
 
 from __future__ import annotations

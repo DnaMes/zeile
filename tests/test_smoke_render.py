@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Unit checks for packaging/smoke_render.py (no display, no GUI).
 
 The real render check runs inside packaging/smoke.sh under cage; here we

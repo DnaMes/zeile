@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Generate the zeile application icon set (scalable SVG + hicolor PNG sizes).
 
 The icon combines the erdlabs label mark (``brand/logo/logo.svg`` -- the flat

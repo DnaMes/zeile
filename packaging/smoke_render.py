@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Package smoke test: prove the installed viewer actually renders a document.
 
 The existing smoke test only proves the process survives 20 s; a blank or

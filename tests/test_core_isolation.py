@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The core must import on Windows and macOS: no GUI toolkit, ever.
 
 zeile ships three shells for one core. The Linux shell owns `gi` (GTK4 +

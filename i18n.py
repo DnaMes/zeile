@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """The one gettext lookup shared by the core modules and the shells.
 
 fallback=True: on a system with no compiled translation for the current

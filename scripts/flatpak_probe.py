@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Flatpak sandbox probe: readonly home, no network, sibling image renders.
 
 Runs inside `flatpak run` under headless cage (see scripts/flatpak-check.sh).

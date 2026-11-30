@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Unit tests for zeile.py's render_body/build_document/sanitize_html.
 
 No GTK needed -- these are the pure-function pieces split out of render()

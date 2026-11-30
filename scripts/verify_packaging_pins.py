@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 erdlabs
+# Copyright (C) 2026 André Semek (erdlabs)
 """Verify AUR and Flathub pins against the GitHub tag archive (not the release tarball).
 
 Arch and Flathub fetch https://github.com/DnaMes/zeile/archive/refs/tags/vX.Y.Z.tar.gz.

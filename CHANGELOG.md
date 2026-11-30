@@ -22,6 +22,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- License policy (ops council 2026-11-30, Q4): apps are GPL-3.0-or-later; the copyright holder is unified to "André Semek (erdlabs)" in the LICENSE notice, README and file headers. The license is unchanged; the LICENSE file is the official GPL-3.0 text. Released versions keep the license they shipped under.
 - The window now reaches the web view only through `DocumentView` (`view.py`), with WebKitGTK as
   the Linux backend (`webkitgtk_view.py`), and the rule for what a clicked link may do lives in
   one tested function, `view.decide()`. Behaviour on Linux is unchanged; this is the groundwork
