@@ -71,6 +71,12 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.6.1" date="2026-12-16">
+      <description>
+        <p>Very large markdown files no longer freeze the window: rendering runs in the background and only the newest result is shown. Fixes for links to symlinked documents, PDF export, the macOS language choice and Mermaid rendering.</p>
+        <p xml:lang="de">Sehr große Markdown-Dateien frieren das Fenster nicht mehr ein: zeile rendert im Hintergrund und zeigt nur das neueste Ergebnis. Fehlerbehebungen bei Links auf Dokumente über Symlinks, beim PDF-Export, bei der Sprachwahl unter macOS und beim Rendern von Mermaid.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-16">
       <description>
         <p>First builds for Windows and macOS, with find, outline, PDF export and print, plus a portable AppImage for any x86_64 Linux. Security hardening: links with unknown schemes do nothing, local non-markdown files open only after a confirmation, and Mermaid rendering runs in a private directory.</p>

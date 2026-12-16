@@ -1,7 +1,7 @@
 # Maintainer: erdlabs <https://erdlabs.com>
 # Contributor: see repository
 pkgname=zeile
-pkgver=0.6.0
+pkgver=0.6.1
 pkgrel=1
 pkgdesc="Small, fast GTK4 markdown viewer with live reload, themes and Mermaid support"
 arch=(any)
@@ -18,7 +18,7 @@ depends=(
 )
 optdepends=('mermaid-cli: render ```mermaid fences (npm install -g @mermaid-js/mermaid-cli)')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/DnaMes/zeile/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('8a5ae641f07bf7cac9770fec22260d95d236c031a2cebae58072ff43974ee411')  # v0.6.0 tag archive
+sha256sums=('8a5ae641f07bf7cac9770fec22260d95d236c031a2cebae58072ff43974ee411')  # set after the v0.6.1 tag exists
 
 package() {
     cd "$pkgname-$pkgver"

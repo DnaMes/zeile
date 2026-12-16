@@ -78,7 +78,7 @@ from view import Action, Decision, decide  # noqa: E402
 from webkitgtk_view import WebKitGtkView  # noqa: E402
 
 APP_ID = "com.erdlabs.zeile"
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 # The names above are re-exported on purpose: tests, scripts and the headless
 # GUI matrix have always reached them as `zeile.X`, and the split into modules
