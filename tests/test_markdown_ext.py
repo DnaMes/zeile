@@ -10,12 +10,19 @@ these tests exercise extraction and the sanitizer boundary, not diagram
 rendering itself.
 """
 
+import time
+
 import markdown
 import pytest
 
 import mermaid_render
 from documents import EXTENSION_CONFIGS, EXTENSIONS, sanitize_html
-from markdown_ext import GfmAlertExtension, LanguageGuessExtension, MermaidExtension
+from markdown_ext import (
+    GfmAlertExtension,
+    LanguageGuessExtension,
+    MermaidExtension,
+    MermaidPreprocessor,
+)
 
 
 def render(text: str, *, enable_mermaid: bool = False, dark: bool = False) -> str:
@@ -268,3 +275,49 @@ def test_diagrams_past_the_per_document_limit_are_not_rendered(
     assert out.count("mermaid-diagram") == 3
     assert out.count("mermaid-error") == 2
     assert "graph TD; A--&gt;N4;" in out  # the source stays readable
+
+
+def test_mermaid_fence_inside_another_fence_stays_code():
+    """A longer outer fence documents a mermaid fence; it must not become a diagram."""
+    doc = "````markdown\n```mermaid\ngraph TD; A-->B;\n```\n````\n\nAfter\n"
+    out = render(doc)
+    assert "mermaid-disabled" not in out
+    assert "```mermaid" in out  # the example is shown as text
+    assert "graph TD" in out
+
+
+def test_mermaid_fence_inside_a_tilde_fence_stays_code():
+    doc = "~~~\n```mermaid\ngraph TD; A-->B;\n```\n~~~\n"
+    out = render(doc)
+    assert "mermaid-disabled" not in out
+    assert "```mermaid" in out
+
+
+def test_mermaid_fence_after_an_ordinary_fence_still_renders():
+    doc = "```python\nx = 1\n```\n\n```mermaid\ngraph TD; A-->B;\n```\n"
+    assert "mermaid-disabled" in render(doc)
+
+
+def test_unclosed_mermaid_fence_is_left_alone():
+    out = render("```mermaid\ngraph TD; A-->B;\n")
+    assert "mermaid-disabled" not in out
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "```mermaid\n" * 8000,
+        "```mermaid\nx\n" * 4000,
+        "".join(" " * i + "```mermaid\n" for i in range(3000)),
+        "````\n```mermaid\n" * 4000,
+        "```python\n" * 8000,
+    ],
+    ids=["unclosed", "unclosed-with-bodies", "distinct-indents", "nested", "other-fences"],
+)
+def test_fence_scan_is_linear(doc: str) -> None:
+    """The preprocessor alone: python-markdown's own fenced_code stays quadratic on
+    unclosed fences, but that is outside this module."""
+    pre = MermaidPreprocessor(markdown.Markdown(), enable_mermaid=False, dark=False)
+    start = time.perf_counter()
+    pre.run(doc.split("\n"))
+    assert time.perf_counter() - start < 1.0

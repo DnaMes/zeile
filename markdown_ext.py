@@ -22,6 +22,7 @@ therefore never has to reason about SVG content at all.
 
 from __future__ import annotations
 
+import bisect
 import html
 import re
 import secrets
@@ -34,12 +35,38 @@ from markdown.treeprocessors import Treeprocessor
 import mermaid_render
 from code_lang import guess_code_language
 
-FENCE_RE = re.compile(
-    r"^(?P<indent>[ \t]*)```mermaid[ \t]*\n"
-    r"(?P<body>.*?)"
-    r"^(?P=indent)```[ \t]*$",
-    re.DOTALL | re.MULTILINE,
-)
+# One line each; no pattern ever spans lines, so none can backtrack across a
+# document. `indent` of a mermaid fence is kept so its closing line must match it.
+_MERMAID_OPEN_RE = re.compile(r"(?P<indent>[ \t]*)```mermaid[ \t]*")
+_MERMAID_CLOSE_RE = re.compile(r"(?P<indent>[ \t]*)```[ \t]*")
+# python-markdown's fenced_code: the fence at column 0, closed by the identical
+# string at column 0 followed by spaces only.
+_OTHER_OPEN_RE = re.compile(r"(?P<fence>~{3,}|`{3,})")
+_OTHER_CLOSE_RE = re.compile(r"(?P<fence>~{3,}|`{3,})[ ]*")
+
+
+def _index_closers(lines: list[str]) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    """Line numbers of every possible closing line, by what a closer must match.
+
+    One pass over the document. Finding "the next closer after line i" is then a
+    bisect, so a document full of fences that never close costs O(n log n)
+    instead of rescanning to the end for each opener.
+    """
+    by_indent: dict[str, list[int]] = {}
+    by_fence: dict[str, list[int]] = {}
+    for number, line in enumerate(lines):
+        if m := _MERMAID_CLOSE_RE.fullmatch(line):
+            by_indent.setdefault(m.group("indent"), []).append(number)
+        if m := _OTHER_CLOSE_RE.fullmatch(line):
+            by_fence.setdefault(m.group("fence"), []).append(number)
+    return by_indent, by_fence
+
+
+def _next_after(numbers: list[int] | None, line: int) -> int | None:
+    if not numbers:
+        return None
+    pos = bisect.bisect_right(numbers, line)
+    return numbers[pos] if pos < len(numbers) else None
 
 
 def _dedent(body: str, indent: str) -> str:
@@ -67,14 +94,40 @@ class MermaidPreprocessor(Preprocessor):
         self.rendered = 0  # diagrams sent to mmdc (or its cache) in this run
 
     def run(self, lines: list[str]) -> list[str]:
+        """Replace each ```mermaid fence with a stashed nonce, line by line.
+
+        Content inside any other fence (``` or ~~~, any length) is skipped, so a
+        mermaid fence shown as an example in a longer fence stays code.
+        """
         self.pending.clear()
         self.rendered = 0
-        text = "\n".join(lines)
-        text = FENCE_RE.sub(self._replace, text)
-        return text.split("\n")
+        closers_by_indent, closers_by_fence = _index_closers(lines)
+        out: list[str] = []
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            if m := _MERMAID_OPEN_RE.fullmatch(line):
+                indent = m.group("indent")
+                end = _next_after(closers_by_indent.get(indent), i)
+                if end is not None:
+                    body = lines[i + 1 : end]
+                    out.append(
+                        self._replace(indent, "\n".join(body) + "\n" if body else "")
+                    )
+                    i = end + 1
+                    continue
+            elif m := _OTHER_OPEN_RE.match(line):
+                end = _next_after(closers_by_fence.get(m.group("fence")), i)
+                if end is not None:
+                    out.extend(lines[i : end + 1])
+                    i = end + 1
+                    continue
+            out.append(line)
+            i += 1
+        return out
 
-    def _replace(self, match: re.Match[str]) -> str:
-        source = _dedent(match.group("body"), match.group("indent"))
+    def _replace(self, indent: str, body: str) -> str:
+        source = _dedent(body, indent)
         nonce = secrets.token_hex(16)
         self.pending[nonce] = self._render(source)
         return self.md.htmlStash.store(nonce)
