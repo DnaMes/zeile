@@ -957,8 +957,12 @@ _MAC_DELEGATES: list[Any] = []
 
 # WKContentRuleList: WebKit blocks every http(s), ws(s) and ftp load itself, whatever
 # the page, its CSP or a failed sanitizer says. data: and about: are not matched.
+# WebKit's regex dialect has no alternation, hence one rule per scheme family.
 _MAC_BLOCK_RULES = json.dumps(
-    [{"trigger": {"url-filter": "^(https?|wss?|ftp)://"}, "action": {"type": "block"}}]
+    [
+        {"trigger": {"url-filter": f"^{scheme}://"}, "action": {"type": "block"}}
+        for scheme in ("https?", "wss?", "ftp")
+    ]
 )
 
 
