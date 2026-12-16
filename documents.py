@@ -407,6 +407,8 @@ def safe_display(text: str, limit: int) -> str:
     could fake a file extension) become U+FFFD, and a long value is shortened in the
     middle so its end, the file name and extension, always stays visible."""
     text = "".join(c if c.isprintable() else "\ufffd" for c in text)
+    if limit <= 0:
+        return ""
     if len(text) <= limit:
         return text
     head = (limit - 1) // 3

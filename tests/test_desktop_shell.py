@@ -93,7 +93,11 @@ class FakeBackend:
         return self.save_choice
 
     def export_pdf(self, target: Path) -> bool:
-        self.pdf_targets.append(target)
+        self.pdf_targets.append(
+            target
+        )  # the shell hands over a temp path beside the real one
+        if self.pdf_written:
+            target.write_bytes(b"%PDF-1.7 fake")
         return self.pdf_written
 
     def confirm(self, message: str, detail: str, ok_label: str | None = None) -> bool:
@@ -1177,9 +1181,11 @@ def test_export_pdf_asks_for_a_file_and_adds_the_extension(
     backend.save_choice = tmp_path / "out"  # type: ignore[attr-defined]
     assert shell.export_pdf() is True
     assert backend.save_name == "doc.pdf"  # type: ignore[attr-defined]
-    assert backend.pdf_targets == [tmp_path / "out.pdf"]  # type: ignore[attr-defined]
-    shell.dispatch("export_pdf")
-    assert len(backend.pdf_targets) == 2  # type: ignore[attr-defined]
+    assert (tmp_path / "out.pdf").read_bytes().startswith(b"%PDF-")
+    assert [t.parent for t in backend.pdf_targets] == [tmp_path]  # type: ignore[attr-defined]
+    assert not any(p.name.startswith(".zeile-") for p in tmp_path.iterdir())  # no leftovers
+    shell.dispatch("export_pdf")  # "out" -> out.pdf exists, the replace question says no
+    assert len(backend.pdf_targets) == 1  # type: ignore[attr-defined]
 
 
 def test_a_failed_pdf_export_says_so(shell: zd.Shell, doc: Path, tmp_path: Path) -> None:
@@ -1323,7 +1329,7 @@ def test_a_pdf_name_that_gets_an_extension_never_overwrites_silently(
     assert asked == [("Replace this file?", str(existing))]
     answer[0] = True
     assert shell.export_pdf() is True
-    assert backend.pdf_targets == [existing]  # type: ignore[attr-defined]
+    assert existing.read_bytes().startswith(b"%PDF-")
     # a free name, or one that already ends in .pdf (the dialog asked), is not asked about
     asked.clear()
     backend.save_choice = tmp_path / "y.txt"  # type: ignore[attr-defined]
@@ -1341,3 +1347,82 @@ def test_the_replace_question_defaults_to_the_native_confirm(
     shell.backend.save_choice = tmp_path / "z.txt"  # type: ignore[attr-defined]
     assert shell.export_pdf() is False  # the fake backend's confirm answers no
     assert shell.backend.answers == [("Replace this file?", str(tmp_path / "z.txt.pdf"))]  # type: ignore[attr-defined]
+
+
+def test_a_failed_export_leaves_an_existing_pdf_byte_identical(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    target = tmp_path / "keep.pdf"
+    target.write_bytes(b"%PDF-1.4 the original")
+
+    def half_written(part: Path) -> bool:
+        part.write_bytes(b"%PDF-1.7 half")  # then the disk is full
+        raise OSError("no space left on device")
+
+    shell.backend.export_pdf = half_written  # type: ignore[method-assign,attr-defined]
+    assert shell.export_pdf(target) is False
+    assert target.read_bytes() == b"%PDF-1.4 the original"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".zeile-")] == []
+    assert shell.backend.messages[-1][1] == "Could not export the PDF"  # type: ignore[attr-defined]
+
+
+def test_an_engine_that_reports_failure_or_writes_no_pdf_keeps_the_original(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    target = tmp_path / "keep.pdf"
+    target.write_bytes(b"%PDF-1.4 the original")
+    shell.backend.pdf_written = False  # type: ignore[attr-defined]
+    assert shell.export_pdf(target) is False
+    assert target.read_bytes() == b"%PDF-1.4 the original"
+
+    def not_a_pdf(part: Path) -> bool:
+        part.write_bytes(b"<html>an error page")
+        return True  # the engine claims success
+
+    shell.backend.export_pdf = not_a_pdf  # type: ignore[method-assign,attr-defined]
+    assert shell.export_pdf(target) is False
+    assert target.read_bytes() == b"%PDF-1.4 the original"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".zeile-")] == []
+
+
+def test_a_successful_export_replaces_the_original_in_one_step(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    target = tmp_path / "new.pdf"
+    target.write_bytes(b"%PDF-1.4 old")
+    assert shell.export_pdf(target) is True
+    assert target.read_bytes() == b"%PDF-1.7 fake"
+
+
+def test_find_never_looks_its_own_elements_up_by_id() -> None:
+    """A document can carry any id (raw <h1 id=...> survives the sanitizer), so the bar,
+    its field and its label are held by reference, and the API name is an own property."""
+    assert "getElementById" not in zd.FIND_JS
+    assert not re.search(r"zeile-find(bar|-input|-status)", zd.FIND_JS)
+    assert "hasOwnProperty.call(window, 'zeileFind')" in zd.FIND_JS
+    assert "defineProperty(window, 'zeileFind'" in zd.FIND_JS
+
+
+def test_the_match_count_is_read_under_the_find_lock(shell: zd.Shell, doc: Path) -> None:
+    import threading
+
+    shell.open(doc)
+    shell.dispatch("find")
+    shell.backend.eval_answers[:] = ["a", [2, 1]]  # type: ignore[attr-defined]
+    shell._find_lock.acquire()
+    seen: list[int] = []
+    reader = threading.Thread(target=lambda: seen.append(shell.find_count))
+    reader.start()
+    reader.join(0.2)
+    assert reader.is_alive()  # blocked while a search holds the lock
+    shell._find_lock.release()
+    reader.join(2)
+    assert seen == [0]
+
+
+def test_safe_display_with_no_room_is_empty() -> None:
+    assert documents.safe_display("/a/b.txt", 0) == ""
+    assert documents.safe_display("/a/b.txt", -3) == ""

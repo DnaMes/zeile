@@ -547,8 +547,10 @@ FIND_SCHEME = "zeile-find"
 # find(_:)) would span elements, but WKWebView reports no match count and no
 # highlight-all, and WebView2's needs a recent runtime and draws its own bar.
 FIND_JS = r"""
-if (!window.zeileFind) { window.zeileFind = (function () {
+if (!Object.prototype.hasOwnProperty.call(window, 'zeileFind')) {
+Object.defineProperty(window, 'zeileFind', {configurable: true, value: (function () {
   var marks = [], cur = -1, BG = '#ffe066', ACTIVE = '#ff9632';
+  var bar = null, input = null, status = null, prevLink = null, nextLink = null;
   function clear() {
     marks.forEach(function (m) {
       var p = m.parentNode;
@@ -575,7 +577,7 @@ if (!window.zeileFind) { window.zeileFind = (function () {
     var nodes = [];
     while (walker.nextNode()) {
       var n = walker.currentNode, p = n.parentNode;
-      var skip = p.closest && p.closest('#zeile-findbar, script, style, svg');
+      var skip = (bar && bar.contains(n)) || (p.closest && p.closest('script, style, svg'));
       if (n.nodeValue && !skip) { nodes.push(n); }
     }
     nodes.forEach(function (n) {
@@ -607,53 +609,54 @@ if (!window.zeileFind) { window.zeileFind = (function () {
     return a;
   }
   function open(labels) {
-    var bar = document.getElementById('zeile-findbar');
-    if (!bar) {
+    if (!bar || !bar.isConnected) {
       bar = document.createElement('div');
-      bar.id = 'zeile-findbar';
       bar.setAttribute('role', 'search');
       bar.style.cssText = 'position:fixed;top:8px;right:16px;z-index:2147483647;'
         + 'display:flex;gap:8px;align-items:center;padding:6px 10px;background:Canvas;'
         + 'color:CanvasText;'
         + 'border:1px solid GrayText;border-radius:6px;font:14px system-ui,sans-serif;'
         + 'box-shadow:0 2px 8px rgba(0,0,0,.3)';
-      var input = document.createElement('input');
-      input.id = 'zeile-find-input'; input.type = 'text';
+      input = document.createElement('input');
+      input.type = 'text';
       input.setAttribute('autocomplete', 'off');
       input.setAttribute('placeholder', labels.placeholder);
       input.setAttribute('aria-label', labels.placeholder);
       input.style.cssText = 'width:16em;font:inherit;padding:2px 6px';
-      var status = document.createElement('span');
-      status.id = 'zeile-find-status'; status.style.minWidth = '6em';
+      status = document.createElement('span');
+      status.style.minWidth = '6em';
+      prevLink = link('prev', '▲', labels.prev);
+      nextLink = link('next', '▼', labels.next);
       bar.appendChild(input);
-      bar.appendChild(link('prev', '▲', labels.prev));
-      bar.appendChild(link('next', '▼', labels.next));
+      bar.appendChild(prevLink);
+      bar.appendChild(nextLink);
       bar.appendChild(status);
       bar.appendChild(link('close', '✕', labels.close));
       document.body.appendChild(bar);
     }
-    var field = document.getElementById('zeile-find-input');
-    field.focus(); field.select();
+    input.focus(); input.select();
   }
+  // The bar, field and label are held by reference: a document can carry any id
+  // (raw <h1 id=...> passes the sanitizer), so nothing is looked up by id.
   return {
     open: open,
-    value: function () {
-      var f = document.getElementById('zeile-find-input');
-      return f ? f.value : null;
-    },
+    value: function () { return (bar && bar.isConnected) ? input.value : null; },
     search: search,
     step: function (d) { return go(cur + d); },
-    status: function (text) {
-      var s = document.getElementById('zeile-find-status');
-      if (s) { s.textContent = text; }
-    },
+    status: function (text) { if (status) { status.textContent = text; } },
     close: function () {
       clear();
-      var bar = document.getElementById('zeile-findbar');
       if (bar) { bar.remove(); }
+      bar = input = status = prevLink = nextLink = null;
+    },
+    // read-only views for the self-test
+    count: function () { return marks.length; },
+    parts: function () {
+      return {open: !!(bar && bar.isConnected), input: input, status: status,
+              prev: prevLink, next: nextLink};
     }
   };
-})(); }
+})()}); }
 """
 
 
@@ -823,7 +826,7 @@ def open_local_file(path: Path) -> None:
     if sys.platform == "win32":
         os.startfile(path)  # type: ignore[attr-defined]  # noqa: S606
     elif sys.platform == "darwin":
-        subprocess.run(["/usr/bin/open", str(path)], check=False, timeout=30)
+        subprocess.run(["/usr/bin/open", "--", str(path)], check=False, timeout=30)
 
 
 # MessageBoxW flags: OK/Cancel, warning icon, Cancel (the second button) is the default
@@ -884,7 +887,7 @@ class Shell:
         self._headings: list[tuple[int, str, str]] = []
         self._find_open = False
         self._find_text = ""
-        self.find_count = 0
+        self._find_count = 0
         self.find_poll_interval = 0.25  # seconds; 0 turns the as-you-type poll off
         self._find_lock = threading.Lock()
         self.settings = settings
@@ -939,9 +942,11 @@ class Shell:
         assert self.path is not None
         if self.images is not None:
             self.images.begin_render()  # tokens of the previous page stop working
-        self._find_open = False  # the render below replaces the page, bar and marks
-        self._find_text = ""
-        self.find_count = 0
+        with self._find_lock:  # the render below replaces the page, bar and marks
+            self._find_open = False
+            self._find_text = ""
+            self._find_count = 0
+            self._find_gen += 1  # a poller still sleeping from the old page stops
         page, self._code_texts, self._headings = render_page(
             self.path,
             self.settings,
@@ -999,6 +1004,12 @@ class Shell:
     def find_active(self) -> bool:
         return self._find_open
 
+    @property
+    def find_count(self) -> int:
+        """Matches of the last search; read under the lock, so the status is set as well."""
+        with self._find_lock:
+            return self._find_count
+
     def find_open(self) -> None:
         if self.locked or self.path is None:
             return
@@ -1008,13 +1019,14 @@ class Shell:
             "next": _("Next match"),
             "close": _("Close"),
         }
-        self.backend.run_js(FIND_JS + f"zeileFind.open({json.dumps(labels)});")
-        was_open, self._find_open = self._find_open, True
-        if not was_open and self.find_poll_interval > 0:
-            self._find_gen += 1  # an older poller that has not noticed its end yet stops
-            threading.Thread(
-                target=self._find_poll, args=(self._find_gen,), daemon=True
-            ).start()
+        with self._find_lock:
+            self.backend.run_js(FIND_JS + f"zeileFind.open({json.dumps(labels)});")
+            was_open, self._find_open = self._find_open, True
+            if not was_open and self.find_poll_interval > 0:
+                self._find_gen += 1  # an older poller that has not noticed its end stops
+                threading.Thread(
+                    target=self._find_poll, args=(self._find_gen,), daemon=True
+                ).start()
 
     def _find_poll(self, generation: int) -> None:
         """Search while the user types. The page has no event handlers (script is off),
@@ -1040,11 +1052,11 @@ class Shell:
             else:
                 result = self.backend.eval_js(f"zeileFind.step({int(delta)})")
             try:
-                self.find_count = int(result[0])
+                self._find_count = int(result[0])
             except (TypeError, ValueError, IndexError):
-                self.find_count = 0
-            if self.find_count:
-                status = _n("%d match", "%d matches", self.find_count) % self.find_count
+                self._find_count = 0
+            if self._find_count:
+                status = _n("%d match", "%d matches", self._find_count) % self._find_count
             else:
                 status = _("No matches") if text else ""
             self.backend.run_js(f"zeileFind.status({json.dumps(status)});")
@@ -1054,7 +1066,7 @@ class Shell:
             if self._find_open:
                 self._find_open = False
                 self._find_text = ""
-                self.find_count = 0
+                self._find_count = 0
                 self.backend.run_js("zeileFind.close();")
 
     def _handle_find_link(self, uri: str) -> None:
@@ -1082,18 +1094,35 @@ class Shell:
             # The save dialog checked for an overwrite of the name the user typed, not of
             # this one, so a file that is already here is only replaced after asking.
             target = target.with_name(target.name + ".pdf")
-            if target.exists() and not self.confirm_replace(
-                _("Replace this file?"), safe_display(str(target), 300)
-            ):
+            if target.exists() and not self._ask_replace(target):
                 return False
+        # Written beside the target and moved over it only when complete, so a failure
+        # (disk full, a crash, a refused write) never touches an existing file.
+        part = target.with_name(f".zeile-{secrets.token_hex(4)}.pdf")
         try:
-            done = self.backend.export_pdf(target)
+            done = bool(self.backend.export_pdf(part))
+            with part.open("rb") as written:
+                done = done and written.read(5) == b"%PDF-"
+            if done:
+                os.replace(part, target)
         except Exception as exc:  # noqa: BLE001 - reported to the user below
             print(f"zeile: PDF export failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             done = False
+        finally:
+            part.unlink(missing_ok=True)
         if not done:
             self.backend.show_message(_("Export PDF"), _("Could not export the PDF"))
         return done
+
+    def _ask_replace(self, target: Path) -> bool:
+        if not self._confirm_lock.acquire(blocking=False):
+            return False  # one question at a time
+        try:
+            return self.confirm_replace(
+                _("Replace this file?"), safe_display(str(target), 300)
+            )
+        finally:
+            self._confirm_lock.release()
 
     def confirm_open(self, target: Path | None) -> bool:
         """Ask before a clicked link opens a local file in another program.
@@ -2052,7 +2081,15 @@ class PywebviewBackend:
             handle = _on_ui_thread(
                 self.window, lambda: int(self.window.native.Handle.ToInt64())
             )
-            answer = ctypes.windll.user32.MessageBoxW(  # type: ignore[attr-defined]
+            message_box = ctypes.windll.user32.MessageBoxW  # type: ignore[attr-defined]
+            message_box.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_wchar_p,
+                ctypes.c_wchar_p,
+                ctypes.c_uint,
+            ]
+            message_box.restype = ctypes.c_int
+            answer = message_box(
                 ctypes.c_void_p(handle),
                 f"{message}\n\n{detail}",
                 "zeile",
@@ -2308,6 +2345,10 @@ class SelfTest:
         self.record("parity document loads", self._wait_loaded())
         self._outline_check()
         self._find_check()
+        self._find_ids_check(tmp)
+        d.window.events.loaded.clear()
+        d.shell.open(doc)  # back to the parity document for the PDF and confirm checks
+        self._wait_loaded()
         self._pdf_check(tmp)
         self._confirm_check()
         self.record(
@@ -2350,24 +2391,26 @@ class SelfTest:
         d.backend.run_js("window.scrollTo(0, 0);")
         text_before = js("document.body.textContent")
         d.shell.dispatch("find")
-        self.record(
-            "find bar opens", js("!!document.getElementById('zeile-find-input')") is True
-        )
+        self.record("find bar opens", js("zeileFind.parts().open") is True)
         # Typing: the shell reads the field back (the page has no event handlers).
-        js("(document.getElementById('zeile-find-input').value = 'needle', 1)")
-        found = self._wait_for(lambda: d.shell.find_count == 4)
+        js("(zeileFind.parts().input.value = 'needle', 1)")
+        want = _n("%d match", "%d matches", 4) % 4
+        found = self._wait_for(
+            lambda: (
+                d.shell.find_count == 4
+                and js("zeileFind.parts().status.textContent") == want
+            )
+        )
         self.record(
-            "find: typing highlights every match",
+            "find: typing highlights every match and the bar shows the count",
             found,
             f"count={d.shell.find_count} seen={d.guard.seen[-3:]}",
         )
-        marks = js("document.querySelectorAll('mark[data-zeile-find]').length")
-        self.record("find: four <mark> elements in the page", marks == 4, repr(marks))
-        status = js("document.getElementById('zeile-find-status').textContent")
+        marks = js("zeileFind.count()")
         self.record(
-            "find: the bar shows the match count",
-            status == _n("%d match", "%d matches", 4) % 4,
-            repr(status),
+            "find: four <mark> elements in the page",
+            marks == 4 and js("document.querySelectorAll('mark').length") == 4,
+            repr(marks),
         )
 
         def active() -> int:
@@ -2375,20 +2418,19 @@ class SelfTest:
             return int(result[1]) if isinstance(result, list) else -1
 
         self.record("find: first match is active", active() == 1, f"index={active()}")
-        click = "document.querySelector('#zeile-findbar a[data-act=%s]').click(), true"
-        js(click % "next")
+        js("zeileFind.parts().next.click(), true")
         self.record(
             "find: the next button moves to match 2",
             self._wait_for(lambda: active() == 2),
             f"index={active()} seen={d.guard.seen[-3:]}",
         )
-        js(click % "prev")
+        js("zeileFind.parts().prev.click(), true")
         self.record(
             "find: the previous button moves back to match 1",
             self._wait_for(lambda: active() == 1),
             f"index={active()}",
         )
-        js(click % "prev")  # wraps around to the last match, which is far down the page
+        js("zeileFind.parts().prev.click(), true")  # wraps to the last, far down the page
         self.record(
             "find: previous wraps to the last match and scrolls there",
             self._wait_for(lambda: active() == 4 and self._scroll_y() > 100),
@@ -2397,16 +2439,53 @@ class SelfTest:
         self.record(
             "find: Escape (the guard's key hook) closes the bar",
             d.guard.on_escape() is True
-            and self._wait_for(
-                lambda: js("!document.getElementById('zeile-findbar')") is True
-            ),
+            and self._wait_for(lambda: js("zeileFind.parts().open") is False),
         )
         self.record(
             "find: closing removed every mark and restored the text",
-            js("document.querySelectorAll('mark[data-zeile-find]').length") == 0
+            js("document.querySelectorAll('mark').length") == 0
             and js("document.body.textContent") == text_before,
         )
         self.record("find: no bar, no Escape to swallow", d.guard.on_escape() is False)
+
+    def _find_ids_check(self, tmp: Path) -> None:
+        """A document can carry any id (raw <h1 id=...> passes the sanitizer): the bar
+        must neither mistake those elements for its own nor remove them."""
+        d = self.driver
+        doc = tmp / "ids.md"
+        doc.write_text(
+            "# zeile-findbar\n\n## zeile-find-input\n\n### zeile-find-status\n\n"
+            '<h2 id="zeileFind">hijack</h2>\n\nbanana and banana\n',
+            encoding="utf-8",
+        )
+        d.window.events.loaded.clear()
+        d.shell.open(doc)
+        self._wait_loaded()
+        js = d.backend.eval_js
+        ids_before = js(
+            "Array.from(document.querySelectorAll('[id]')).map(e => e.id).join()"
+        )
+        d.shell.dispatch("find")
+        self.record(
+            "find with document ids that match the bar's own: it still opens",
+            js("zeileFind.parts().open") is True and "zeile-findbar" in str(ids_before),
+            repr(ids_before),
+        )
+        js("(zeileFind.parts().input.value = 'banana', 1)")
+        self.record(
+            "find with such ids: it still searches",
+            self._wait_for(lambda: d.shell.find_count == 2),
+            f"count={d.shell.find_count}",
+        )
+        d.shell.dispatch("find_close")
+        ids_after = js(
+            "Array.from(document.querySelectorAll('[id]')).map(e => e.id).join()"
+        )
+        self.record(
+            "find with such ids: closing leaves the document's own elements",
+            ids_after == ids_before and js("zeileFind.parts().open") is False,
+            f"before={ids_before!r} after={ids_after!r}",
+        )
 
     def _pdf_check(self, tmp: Path) -> None:
         out = tmp / "export.pdf"
