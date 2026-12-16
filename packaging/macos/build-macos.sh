@@ -29,7 +29,7 @@ ditto -c -k --sequesterRsrc --keepParent "$APP" "${BASE}.zip"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-cp -R "$APP" "$stage/zeile.app"
+ditto "$APP" "$stage/zeile.app"
 cp LICENSE PRIVACY.md "$stage/"
 ln -s /Applications "$stage/Applications"
 hdiutil create -volname "zeile ${VERSION}" -srcfolder "$stage" -ov -format UDZO "${BASE}.dmg"

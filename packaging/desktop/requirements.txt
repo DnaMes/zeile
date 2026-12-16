@@ -11,4 +11,4 @@ pyinstaller-hooks-contrib==2026.11
 # only PyInstaller's icon conversion (png -> .ico / .icns)
 pillow==13.0.0
 # tests that run on the runner before packaging
-pytest
+pytest==9.2.0

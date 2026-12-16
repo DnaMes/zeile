@@ -21,7 +21,7 @@ from typing import Protocol
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
-from documents import classify_local_target
+from documents import classify_local_target, is_network_path
 
 COPY_SCHEME = "zeile-copy"
 _COPY_URI_RE = re.compile(rf"{COPY_SCHEME}://(\d+)")
@@ -83,9 +83,9 @@ def _decide(uri: str, document: Path, user_navigation: bool) -> Decision:
         return Decision(Action.COPY, copy_index=int(match.group(1)) if match else None)
     if scheme == "file" and parsed.netloc in ("", "localhost"):
         text = url2pathname(unquote(parsed.path))
-        # Decoded %5C%5Chost%5Cshare and file:////host/share are UNC paths: on Windows
-        # resolve() would contact the host (SMB, NTLM) before any containment check.
-        if "\x00" in text or text.startswith(("\\\\", "//")):
+        # Decoded %5C%5Chost%5Cshare, file:////host/share and mixed `\/host` are UNC paths:
+        # on Windows resolve() would contact the host (SMB, NTLM) before containment.
+        if is_network_path(text):
             return Decision(Action.IGNORE)
         target = Path(text).resolve()
         action = classify_local_target(target, document)

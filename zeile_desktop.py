@@ -35,18 +35,22 @@ import html
 import json
 import os
 import re
+import secrets
+import struct
 import sys
 import tempfile
 import threading
 import time
 import webbrowser
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol
-from urllib.parse import unquote, urlparse
+from urllib.parse import ParseResult, unquote, urlparse
+from urllib.request import url2pathname
 
-from documents import render
+from documents import is_network_path, render
 from i18n import _
 from preferences import (
     BODY_FONT_OPTIONS,
@@ -235,19 +239,31 @@ def tiny_png() -> bytes:
     )
 
 
-_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")', re.IGNORECASE)
+def big_png(min_bytes: int) -> bytes:
+    """A valid, incompressible RGB PNG of at least `min_bytes` (for the self-test)."""
+    side = int((min_bytes / 3) ** 0.5) + 1
+    raw = b"".join(b"\x00" + os.urandom(side * 3) for _ in range(side))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 0))
+        + chunk(b"IEND", b"")
+    )
 
 
 def is_plain_relative_path(decoded: str) -> bool:
     """True for a path that stays relative on every platform, judged on the decoded text.
 
-    Both the Windows and the POSIX reading must agree: no NUL, no leading `//` or
-    `\\\\` (UNC, device paths), nothing rooted or drive-qualified, no colon (drive
-    letters, NTFS streams). `..` is left to the caller's resolve() + is_relative_to().
+    Both the Windows and the POSIX reading must agree: nothing network-like (the
+    shared `is_network_path`), nothing rooted or drive-qualified, no colon (drive
+    letters, NTFS streams). `..` is left to the caller's containment check.
     """
-    if not decoded or "\x00" in decoded or ":" in decoded:
-        return False
-    if decoded.startswith(("//", "\\\\")):
+    if not decoded or ":" in decoded or is_network_path(decoded):
         return False
     windows = PureWindowsPath(decoded)
     if windows.anchor or windows.drive or windows.root:
@@ -255,42 +271,170 @@ def is_plain_relative_path(decoded: str) -> bool:
     return not PurePosixPath(decoded).is_absolute()
 
 
-def inline_local_images(page: str, document: Path) -> str:
-    """Replace relative <img src> with data: URIs read here, in Python.
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
-    The page is loaded from a string with no file base, so the webview never gets
-    file access; the CSP already allows `img-src data:`. Only images next to or
-    below the document (view.decide's own rule) and under 25 MiB are inlined;
-    anything else stays as it is and the CSP blocks it.
+
+def _crosses_reparse_point(root: Path, target: Path) -> bool:
+    """Windows only: a symlink or junction between `root` and `target` (or one that
+    cannot be inspected) could lead to a network share before any check sees it."""
+    if sys.platform != "win32":
+        return False
+    current = root
+    for part in target.relative_to(root).parts:
+        current = current / part
+        try:
+            attributes = getattr(os.lstat(current), "st_file_attributes", 0)
+        except OSError:
+            return True
+        if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            return True
+    return False
+
+
+def _local_target(document_dir: Path, raw_path: str) -> Path | None:
+    """The file a relative reference points at, or None if it is not strictly local.
+
+    Order matters: decode, judge the decoded text, normalise lexically, check the
+    containment lexically, refuse reparse points, and only then resolve().
+    """
+    decoded = unquote(raw_path)
+    if not is_plain_relative_path(decoded):
+        return None
+    lexical = Path(os.path.normpath(document_dir / decoded))
+    if not lexical.is_relative_to(document_dir) or lexical == document_dir:
+        return None
+    if _crosses_reparse_point(document_dir, lexical):
+        return None
+    try:
+        target = lexical.resolve()
+    except (OSError, ValueError):
+        return None
+    return target if target.is_relative_to(document_dir) else None
+
+
+def _split_relative(raw: str) -> ParseResult | None:
+    """The parts of a relative reference (no scheme, no host, a path), else None."""
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None  # e.g. an unbalanced [ in the host part: leave it to the browser
+    if parsed.scheme or parsed.netloc or not parsed.path:
+        return None
+    return parsed
+
+
+class ImageStore:
+    """Local images the WebView2 handler may serve at a private origin.
+
+    NavigateToString refuses pages over 2 MB, so base64-inlining one ordinary photo
+    breaks the document. Instead the page names `https://zeile.invalid/img/<token>`
+    and the engine-level request handler answers exactly those tokens, minted for
+    the page being shown, with the validated file; every other request stays a 403.
+    """
+
+    ORIGIN = "https://zeile.invalid"
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[str, tuple[Path, str]] = {}
+
+    def begin_render(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+    def url_for(self, target: Path, mime: str) -> str:
+        token = secrets.token_urlsafe(12)
+        with self._lock:
+            self._items[token] = (target, mime)
+        return f"{self.ORIGIN}/img/{token}"
+
+    def lookup(self, uri: str) -> tuple[bytes, str] | None:
+        """(bytes, mime) for a token minted for this render, else None."""
+        prefix = f"{self.ORIGIN}/img/"
+        if not uri.startswith(prefix):
+            return None
+        with self._lock:
+            item = self._items.get(uri[len(prefix) :])
+        if item is None:
+            return None
+        target, mime = item
+        try:
+            if target.stat().st_size > MAX_INLINE_IMAGE_BYTES:
+                return None
+            return target.read_bytes(), mime
+        except OSError:
+            return None
+
+
+_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")', re.IGNORECASE)
+_A_HREF_RE = re.compile(r'(<a\b[^>]*?\bhref=")([^"]*)(")', re.IGNORECASE)
+
+
+def inline_local_images(page: str, document: Path, images: ImageStore | None = None) -> str:
+    """Make relative <img src> work in a page that has no file base.
+
+    The webview never gets file access. Without an `images` store the validated
+    file is read here and embedded as a data: URI (WKWebView has no size limit
+    that matters; the self-test loads a 5 MB image to prove it); with one the src
+    becomes a private-origin URL the Windows request handler answers. Only images
+    next to or below the document (view.decide's own rule) and under 25 MiB; anything
+    else stays as it is and the CSP blocks it.
     """
     document = document.resolve()
 
     def repl(match: re.Match[str]) -> str:
-        raw = html.unescape(match.group(2))
-        parsed = urlparse(raw)
-        if parsed.scheme or parsed.netloc or not parsed.path:
+        parsed = _split_relative(html.unescape(match.group(2)))
+        if parsed is None:
             return match.group(0)
-        # Decode first, check second: %5C%5Chost%5Cshare, %2F%2Fhost and %43:%5C all
-        # turn into UNC, rooted or drive paths here, and resolve() on one of those
-        # would contact the host (SMB, NTLM) before is_relative_to() could say no.
-        decoded = unquote(parsed.path)
-        if not is_plain_relative_path(decoded):
-            return match.group(0)
-        suffix = Path(decoded).suffix.lower()
+        suffix = Path(unquote(parsed.path)).suffix.lower()
         if suffix not in _IMAGE_MIME:
             return match.group(0)
+        target = _local_target(document.parent, parsed.path)
         try:
-            target = (document.parent / decoded).resolve()
-            if not target.is_relative_to(document.parent) or not target.is_file():
+            if target is None or not target.is_file():
                 return match.group(0)
             if target.stat().st_size > MAX_INLINE_IMAGE_BYTES:
                 return match.group(0)
-            data = base64.b64encode(target.read_bytes()).decode("ascii")
+            if images is not None:
+                src = images.url_for(target, _IMAGE_MIME[suffix])
+            else:
+                data = base64.b64encode(target.read_bytes()).decode("ascii")
+                src = f"data:{_IMAGE_MIME[suffix]};base64,{data}"
         except (OSError, ValueError):
             return match.group(0)
-        return f"{match.group(1)}data:{_IMAGE_MIME[suffix]};base64,{data}{match.group(3)}"
+        return f"{match.group(1)}{src}{match.group(3)}"
 
     return _IMG_SRC_RE.sub(repl, page)
+
+
+def rewrite_relative_links(page: str, document: Path) -> str:
+    """Turn `other.md` and `sub/x.md#h` into absolute file: URIs of the target.
+
+    The page has an about:blank base, so a relative href could never name a
+    document. The absolute URI is what the navigation guard hands to
+    view.decide(..., user_navigation=True) against the open document. Fragments,
+    http(s) and mailto links, and anything not strictly below the document stay.
+    """
+    document = document.resolve()
+
+    def repl(match: re.Match[str]) -> str:
+        parsed = _split_relative(html.unescape(match.group(2)))
+        if parsed is None:
+            return match.group(0)
+        decoded = unquote(parsed.path)
+        if not is_plain_relative_path(decoded):
+            return match.group(0)
+        lexical = Path(os.path.normpath(document.parent / decoded))
+        if not lexical.is_relative_to(document.parent) or lexical == document.parent:
+            return match.group(0)
+        uri = lexical.as_uri()
+        if parsed.query:
+            uri += "?" + parsed.query
+        if parsed.fragment:
+            uri += "#" + parsed.fragment
+        return f"{match.group(1)}{html.escape(uri, quote=True)}{match.group(3)}"
+
+    return _A_HREF_RE.sub(repl, page)
 
 
 def build_page(
@@ -299,6 +443,7 @@ def build_page(
     *,
     enable_mermaid: bool = False,
     dark: bool = False,
+    images: ImageStore | None = None,
 ) -> tuple[str, list[str]]:
     """Render `path` for the webview: (html, plain text of each code block)."""
     page, _toc, code_texts = render(
@@ -310,7 +455,11 @@ def build_page(
         code_font_id=settings["code_font"],
         reading_width=settings["reading_width"],
     )
-    return inline_local_images(page, path), code_texts
+    if images is not None:
+        # The private image origin is allowed next to data:, and nothing else.
+        page = page.replace("img-src 'self' data:", f"img-src {ImageStore.ORIGIN} data:", 1)
+    page = inline_local_images(page, path, images)
+    return rewrite_relative_links(page, path), code_texts
 
 
 def build_html(path: Path, settings: dict[str, str], **kwargs: Any) -> str:
@@ -409,6 +558,7 @@ class NavigationGuard:
         self.notes: list[str] = []  # engine-level diagnostics for the self-test report
         self.resource_requests = 0  # WebView2: every WebResourceRequested invocation
         self.blocked_requests = 0  # ... of which answered 403
+        self.served_requests = 0  # ... of which answered with one of our own images
 
     def expect_load(self) -> None:
         with self._lock:
@@ -453,6 +603,22 @@ class Backend(Protocol):
     def show_message(self, title: str, text: str) -> None: ...
     def toggle_fullscreen(self) -> None: ...
     def close(self) -> None: ...
+
+
+_PRIVACY_BROWSER_ARGUMENTS = (
+    "--disable-background-networking",
+    "--disable-domain-reliability",
+    "--no-pings",
+    "--disable-breakpad",
+    "--disable-component-update",
+)
+
+
+def merge_browser_arguments(existing: str) -> str:
+    """Keep what the user or the environment set and add each privacy switch it lacks."""
+    present = set(existing.split())
+    missing = [a for a in _PRIVACY_BROWSER_ARGUMENTS if a not in present]
+    return " ".join([existing.strip(), *missing]).strip()
 
 
 def _may_open_externally(uri: str) -> bool:
@@ -507,8 +673,10 @@ class Shell:
         enable_mermaid: bool = False,
         settings_path: Path | None = None,
         opener: Callable[[str], bool] = open_external,
+        images: ImageStore | None = None,
     ) -> None:
         self.backend = backend
+        self.images = images
         self.settings = settings
         self.enable_mermaid = enable_mermaid
         self.settings_path = settings_path
@@ -559,11 +727,14 @@ class Shell:
 
     def _render(self) -> None:
         assert self.path is not None
+        if self.images is not None:
+            self.images.begin_render()  # tokens of the previous page stop working
         page, self._code_texts = build_page(
             self.path,
             self.settings,
             enable_mermaid=self.enable_mermaid,
             dark=system_prefers_dark(),
+            images=self.images,
         )
         self.backend.load_html(page)
 
@@ -578,8 +749,9 @@ class Shell:
 
     def poll_file(self) -> None:
         """Called by the watcher thread."""
-        if self.watcher is not None and self.watcher.poll():
-            self.reload()
+        with self._lock:  # open() retargets the watcher from another thread
+            if self.watcher is not None and self.watcher.poll():
+                self.reload()
 
     # -- links ------------------------------------------------------------- #
 
@@ -619,11 +791,22 @@ class Shell:
             # link EXTERNAL, and the opener must only ever see http(s) and mailto.
             if not _may_open_externally(uri) or not self.opener(uri):
                 print(f"zeile: not opening {uri[:80]!r}", file=sys.stderr)
+        elif decision.action is Action.LOAD:
+            self._scroll_to_own_fragment(uri)
         # Everything else does nothing here: LOAD (the document itself, a local
         # image), IGNORE (unsupported or unsafe scheme) and CONFIRM_OPEN (a local
         # non-markdown file). The toolkit's confirmation dialog has OK as the
         # default button and no German text, so unlike the GTK shell this one
         # refuses instead of asking.
+
+    def _scroll_to_own_fragment(self, uri: str) -> None:
+        """`[x](README.md#install)` in README.md: scroll, never reload."""
+        parsed = urlparse(uri)
+        if parsed.scheme != "file" or not parsed.fragment or self.path is None:
+            return
+        text = url2pathname(unquote(parsed.path))
+        if not is_network_path(text) and Path(text).resolve() == self.path:
+            self.scroll_to_anchor(unquote(parsed.fragment))
 
     def copy_code_block(self, index: int | None) -> None:
         # The index comes from our own markup; a hostile document spoofing a
@@ -698,8 +881,15 @@ class Shell:
     def _go(self, source: list[Path], other: list[Path]) -> None:
         if not source or self.path is None:
             return
-        other.append(self.path)
-        self.open(source.pop(), record_history=False)
+        with self._lock:
+            target = source[-1]
+            if not target.is_file():  # deleted since: leave both stacks as they are
+                if self.on_open_failed:
+                    self.on_open_failed(target)
+                return
+            other.append(self.path)
+            source.pop()
+            self.open(target, record_history=False)
 
     def _persist(self) -> None:
         save_settings(self.settings, path=self.settings_path)
@@ -761,7 +951,9 @@ def _check(condition: bool, what: str) -> None:
         raise HardeningError(what)
 
 
-def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
+def harden_windows(
+    window: Any, guard: NavigationGuard, images: ImageStore | None = None
+) -> list[str]:
     """Apply and read back the WebView2 settings on the UI thread. Returns notes."""
     from System import Func, Type  # type: ignore[import-not-found]
 
@@ -820,6 +1012,20 @@ def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
                 try:
                     uri = str(args.Request.Uri)
                     if uri.lower().startswith(("data:", "about:")):
+                        return
+                    served = images.lookup(uri) if images is not None else None
+                    if served is not None:
+                        from System import Array, Byte  # type: ignore[import-not-found]
+                        from System.IO import MemoryStream  # type: ignore[import-not-found]
+
+                        data, mime = served
+                        args.Response = core.Environment.CreateWebResourceResponse(
+                            MemoryStream(Array[Byte](data)),
+                            200,
+                            "OK",
+                            f"Content-Type: {mime}\r\nCache-Control: no-store",
+                        )
+                        guard.served_requests += 1
                         return
                     args.Response = core.Environment.CreateWebResourceResponse(
                         None, 403, "Blocked by zeile", ""
@@ -1051,8 +1257,9 @@ def _apply_mac_accelerators() -> int:
 class PywebviewBackend:
     """Backend over a pywebview window (WebView2 or WKWebView)."""
 
-    def __init__(self, guard: NavigationGuard) -> None:
+    def __init__(self, guard: NavigationGuard, images: ImageStore | None = None) -> None:
         self.guard = guard
+        self.images = images
         self.window: Any = None
 
     def harden(self) -> list[str]:
@@ -1060,7 +1267,7 @@ class PywebviewBackend:
 
         if sys.platform == "win32":
             _check(webview.renderer == "edgechromium", f"renderer is {webview.renderer!r}")
-            return harden_windows(self.window, self.guard)
+            return harden_windows(self.window, self.guard, self.images)
         if sys.platform == "darwin":
             return harden_macos(self.window, self.guard)
         raise HardeningError(f"no hardening for platform {sys.platform}")
@@ -1251,6 +1458,7 @@ class SelfTest:
                     "open", False, f"missing {p}"
                 )
                 self._document_checks(doc, server, external)
+                self._content_checks(Path(tmp))
                 self._native_layer_check(server)
                 self._navigation_check(server, external)
         except Exception as exc:  # noqa: BLE001 - the report must still be written
@@ -1290,6 +1498,60 @@ class SelfTest:
         time.sleep(1.5)  # a beacon, if any, has been sent by now
         self.record("remote <img> sent no request", not server.hits, f"hits={server.hits}")
         self._click_checks(external)
+
+    def _poll_js(
+        self, expression: str, done: Callable[[Any], bool], timeout: float = 20.0
+    ) -> Any:
+        value: Any = None
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            value = self.driver.backend.eval_js(expression)
+            if done(value):
+                break
+            time.sleep(0.3)
+        return value
+
+    def _content_checks(self, tmp: Path) -> None:
+        """A 5 MB image must show (WebView2's page limit is 2 MB) and a relative link
+        to another document must open it, in the real engine."""
+        d = self.driver
+        (tmp / "big.png").write_bytes(big_png(5 * 1024 * 1024))
+        (tmp / "next.md").write_text("# Next document\n", encoding="utf-8")
+        links = tmp / "links.md"
+        links.write_text(
+            "# Links\n\n![big](big.png)\n\n[next](next.md)\n", encoding="utf-8"
+        )
+        d.window.events.loaded.clear()
+        d.shell.open(links)
+        self.record("document with a 5 MB image loads", self._wait_loaded())
+        width = self._poll_js(
+            "(function(){var i=document.querySelector('img');"
+            "return i && i.complete ? i.naturalWidth : 0;})()",
+            lambda v: isinstance(v, int | float) and v > 0,
+        )
+        self.record(
+            "5 MB image decoded (naturalWidth > 0)",
+            isinstance(width, int | float) and width > 0,
+            f"naturalWidth={width}",
+        )
+        if d.images is not None:
+            self.record(
+                "the image came from the app's request handler",
+                d.guard.served_requests >= 1,
+                f"served={d.guard.served_requests}",
+            )
+        d.window.events.loaded.clear()
+        d.backend.eval_js("document.querySelector('a[href$=\"next.md\"]').click(), true")
+        heading = self._poll_js(
+            "(document.querySelector('h1')||{}).textContent || ''",
+            lambda v: "Next document" in str(v),
+        )
+        self.record(
+            "a relative link opened the other document",
+            "Next document" in str(heading) and d.shell.path == (tmp / "next.md").resolve(),
+            f"h1={heading!r} path={d.shell.path}",
+        )
+        self._wait_loaded()
 
     def _click_checks(self, external: list[str]) -> None:
         """Real clicks in the real engine: the copy button and a heading anchor."""
@@ -1445,12 +1707,15 @@ class Driver:
         self.args = args
         self.exit_code = 0
         self.guard = NavigationGuard()
-        self.backend = PywebviewBackend(self.guard)
+        # WebView2 only: its 2 MB page limit rules out data: URI images (see ImageStore).
+        self.images = ImageStore() if sys.platform == "win32" else None
+        self.backend = PywebviewBackend(self.guard, self.images)
         self.shell = Shell(
             self.backend,
             settings,
             enable_mermaid=args.enable_mermaid,
             settings_path=settings_path,
+            images=self.images,
         )
         self.guard.on_blocked = lambda uri: threading.Thread(
             target=self.shell.handle_link, args=(uri,), daemon=True
@@ -1604,10 +1869,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform == "win32":
         # Chromium-level switches on top of the settings: no background network
         # work, pings or crash-report uploads from the embedded browser process.
-        os.environ.setdefault(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-background-networking --disable-domain-reliability --no-pings "
-            "--disable-breakpad --disable-component-update",
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = merge_browser_arguments(
+            os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
         )
 
     if args.self_test:

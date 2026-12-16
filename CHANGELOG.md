@@ -45,6 +45,9 @@ handler for `.md` files (#41).
   uninstall), `zeile-VERSION-macos-arm64.dmg` and `.zip`, and the same for Intel Macs. They are
   unsigned; the README explains the SmartScreen and Gatekeeper prompts. Release tags attach them and
   list them in `SHA256SUMS`.
+- Images of any normal size work in the Windows and macOS builds (a 5 MB image is part of the
+  self-test), and relative links to other markdown files (`other.md`, `sub/x.md#heading`) open that
+  document in the same window.
 - `--self-test`: opens the window, checks that a document `<script>`, an `onerror` handler and a
   remote image produce no script and no network request, and exits. CI runs it on Windows and macOS
   from source and against every built package.

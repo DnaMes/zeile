@@ -27,7 +27,7 @@ import html
 import math
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import markdown
 import nh3
@@ -417,6 +417,21 @@ _MARKDOWN_SUFFIXES = {".md", ".markdown"}
 # ...) would render without the generated document's CSP and sanitizer, so it
 # goes to the system opener instead.
 _DIRECT_LOAD_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}
+
+
+def is_network_path(text: str) -> bool:
+    """True if `text` could name a UNC, device or NUL-carrying path on Windows.
+
+    Windows reads `/` and `\\` alike, so `\\/host`, `/\\host` and `//host` are all
+    `\\\\host`, and resolve() on one contacts the host (SMB, NTLM) before any
+    containment check can say no. One function for every place that maps a URI to a
+    path: judge the decoded text, with separators normalised, before touching the
+    file system. A single leading separator (rooted on the current drive) is local.
+    """
+    if "\x00" in text:
+        return True
+    normal = text.replace("/", "\\")
+    return normal.startswith("\\\\") or PureWindowsPath(normal).drive.startswith("\\\\")
 
 
 def classify_local_target(target: Path, document: Path) -> str:

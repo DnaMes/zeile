@@ -44,5 +44,7 @@ packaging/macos/build-macos.sh 0.5.0 "$(uname -m)"     # arm64 or x86_64
 
 Before building, on the runner: the shell's unit tests and `python zeile_desktop.py --self-test`
 (a real WKWebView window, a document with a `<script>` and a remote `<img>`, a loopback server
-counting requests). After building: the `.app`, the `.app` unpacked from the zip, and the `.app`
-inside the mounted dmg each pass `codesign --verify`, and the first two run `zeile --self-test`.
+counting requests; a 5 MB image; a click on a relative document link). After building, three
+smokes run `zeile --self-test` and must exit 0: the built `.app`, the `.app` unpacked from the
+zip and the `.app` inside the mounted dmg. The unpacked and the mounted copy also pass
+`codesign --verify`.

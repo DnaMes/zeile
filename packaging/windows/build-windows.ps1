@@ -34,6 +34,7 @@ if (-not $iscc) {
 }
 if (-not $iscc) {
     choco install innosetup -y --no-progress
+    if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
     $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 }
 & $iscc "/DAppVersion=$Version" "/DSourceDir=$app" "/DOutputDir=$(Join-Path $root 'dist')" packaging\windows\zeile.iss

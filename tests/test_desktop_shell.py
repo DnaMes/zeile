@@ -128,12 +128,15 @@ def test_every_menu_item_has_a_unique_label_and_a_working_action(
         assert key and mods <= {"mod", "shift"}
 
 
-def test_menu_labels_have_a_german_translation() -> None:
+def test_menu_labels_have_a_german_translation(monkeypatch: pytest.MonkeyPatch) -> None:
     import gettext
 
     translation = gettext.translation(
         "zeile", localedir=Path(documents.__file__).parent / "locale", languages=["de"]
     )
+    # Build the menu with an identity translator: under a German locale the labels
+    # would already be German and no longer be the msgids to look up.
+    monkeypatch.setattr(zd, "_", lambda text: text)
     # Theme and font names are brand names; every other label must be translated.
     own = [i for i in zd.flat_menu_items() if ":" not in i.key]
     missing = [i.label for i in own if translation.gettext(i.label) == i.label]
@@ -682,8 +685,9 @@ class _Ev:
     def __init__(self, log: list[str], name: str) -> None:
         self._log, self._name = log, name
 
-    def __iadd__(self, _handler: Any) -> _Ev:
+    def __iadd__(self, handler: Any) -> _Ev:
         self._log.append(f"subscribe {self._name}")
+        self.handler = handler
         return self
 
 
@@ -709,6 +713,14 @@ def _fake_webview2(
         WebResourceRequested=_Ev(log, "WebResourceRequested"),
         NavigationCompleted=_Ev(log, "NavigationCompleted"),
         AddWebResourceRequestedFilter=add_filter,
+        Environment=types.SimpleNamespace(
+            CreateWebResourceResponse=lambda stream, status, reason, headers: (
+                stream,
+                status,
+                reason,
+                headers,
+            )
+        ),
     )
     webview = types.SimpleNamespace(
         CoreWebView2=core, NavigationStarting=_Ev(log, "NavigationStarting")
@@ -719,11 +731,17 @@ def _fake_webview2(
     window = types.SimpleNamespace(native=form)
     system = types.ModuleType("System")
     system.Func, system.Type = _Func, object  # type: ignore[attr-defined]
+    system.Byte = int  # type: ignore[attr-defined]
+    system.Array = types.SimpleNamespace(__getitem__=None)  # replaced below
+    system.Array = type("Array", (), {"__class_getitem__": classmethod(lambda c, i: bytes)})  # type: ignore[attr-defined]
+    system_io = types.ModuleType("System.IO")
+    system_io.MemoryStream = lambda data: ("stream", bytes(data))  # type: ignore[attr-defined]
     ctx = types.SimpleNamespace(All="All")
     core_mod = types.ModuleType("Microsoft.Web.WebView2.Core")
     core_mod.CoreWebView2WebResourceContext = ctx  # type: ignore[attr-defined]
     for name, mod in (
         ("System", system),
+        ("System.IO", system_io),
         ("Microsoft", types.ModuleType("Microsoft")),
         ("Microsoft.Web", types.ModuleType("Microsoft.Web")),
         ("Microsoft.Web.WebView2", types.ModuleType("Microsoft.Web.WebView2")),
@@ -750,3 +768,244 @@ def test_a_failing_request_filter_fails_hardening_closed(
     with pytest.raises(zd.HardeningError, match="filter refused"):
         zd.harden_windows(window, zd.NavigationGuard())
     assert "subscribe WebResourceRequested" not in log
+
+
+def _resource_handler(
+    monkeypatch: pytest.MonkeyPatch, images: Any, guard: Any
+) -> tuple[Any, Any]:
+    window, _log = _fake_webview2(monkeypatch, filter_raises=False)
+    zd.harden_windows(window, guard, images)
+    core = window.native.browser.webview.CoreWebView2
+    return core.WebResourceRequested.handler, core
+
+
+def _request(uri: str) -> Any:
+    import types
+
+    return types.SimpleNamespace(
+        Request=types.SimpleNamespace(Uri=uri), Response="untouched"
+    )
+
+
+def test_the_request_handler_serves_only_tokens_minted_for_this_render(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    image = tmp_path / "a.png"
+    image.write_bytes(PNG)
+    store = zd.ImageStore()
+    guard = zd.NavigationGuard()
+    handler, _core = _resource_handler(monkeypatch, store, guard)
+
+    url = store.url_for(image, "image/png")
+    served = _request(url)
+    handler(None, served)
+    stream, status, _reason, headers = served.Response
+    assert (status, stream) == (200, ("stream", PNG))
+    assert "Content-Type: image/png" in headers
+    assert guard.served_requests == 1
+
+    for uri in (
+        f"{zd.ImageStore.ORIGIN}/img/not-a-token",
+        f"{zd.ImageStore.ORIGIN}/other/{url.rsplit('/', 1)[1]}",
+        "https://example.org/a.png",
+        "http://127.0.0.1:9/x.png",
+    ):
+        blocked = _request(uri)
+        handler(None, blocked)
+        assert blocked.Response[1] == 403, uri
+
+    for uri in ("data:image/png;base64,AAAA", "about:blank"):
+        own = _request(uri)
+        handler(None, own)
+        assert own.Response == "untouched"  # the engine's own pages pass untouched
+
+    store.begin_render()  # the next page: the old token stops working
+    gone = _request(url)
+    handler(None, gone)
+    assert gone.Response[1] == 403
+    assert guard.blocked_requests == 5 and guard.served_requests == 1
+
+
+def test_a_file_that_grew_past_the_cap_is_not_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "a.png"
+    image.write_bytes(PNG)
+    store = zd.ImageStore()
+    url = store.url_for(image, "image/png")
+    monkeypatch.setattr(zd, "MAX_INLINE_IMAGE_BYTES", 10)
+    assert store.lookup(url) is None
+
+
+# -- big images, relative links, path rules ----------------------------------- #
+
+
+def test_big_png_is_a_real_png_of_the_requested_size() -> None:
+    import struct
+    import zlib
+
+    data = zd.big_png(5 * 1024 * 1024)
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 5 * 1024 * 1024
+    width, height = struct.unpack(">II", data[16:24])
+    idat = data[data.index(b"IDAT") + 4 :]
+    assert len(zlib.decompress(idat[: struct.unpack(">I", data[33:37])[0]])) == height * (
+        width * 3 + 1
+    )
+
+
+def test_images_become_private_origin_urls_when_a_store_is_given(tmp_path: Path) -> None:
+    (tmp_path / "a.png").write_bytes(PNG)
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    store = zd.ImageStore()
+    out = zd.inline_local_images('<img src="a.png">', doc, store)
+    assert out.startswith(f'<img src="{zd.ImageStore.ORIGIN}/img/') and "base64" not in out
+    token_url = out.split('"')[1]
+    assert store.lookup(token_url) == (PNG, "image/png")
+    assert "base64" in zd.inline_local_images('<img src="a.png">', doc)  # no store: data:
+
+
+def test_build_page_limits_img_src_to_the_private_origin_and_data(
+    tmp_path: Path,
+) -> None:
+    import documents
+
+    assert "img-src 'self' data:" in documents._CSP  # the string build_page rewrites
+    doc = tmp_path / "doc.md"
+    doc.write_text("# x\n", "utf-8")
+    page, _ = zd.build_page(doc, dict(SETTINGS), images=zd.ImageStore())
+    assert f"img-src {zd.ImageStore.ORIGIN} data:;" in page
+    img_src = [d for d in page.split(";") if "img-src" in d][0]
+    assert "'self'" not in img_src
+
+
+def test_a_malformed_image_url_does_not_abort_the_render(tmp_path: Path) -> None:
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    page = '<img src="//["><img src="http://[::1"><img src="ok.png">'
+    assert zd.inline_local_images(page, doc) == page
+    assert zd.rewrite_relative_links('<a href="//[">x</a>', doc) == '<a href="//[">x</a>'
+
+
+def test_image_paths_that_cross_a_windows_reparse_point_are_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import types
+
+    (tmp_path / "link").mkdir()
+    (tmp_path / "link" / "a.png").write_bytes(PNG)
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    real_lstat = os.lstat
+
+    def fake_lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path).name == "link":
+            return types.SimpleNamespace(st_file_attributes=0x400)  # a junction
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "lstat", fake_lstat)
+    page = '<img src="link/a.png">'
+    assert zd.inline_local_images(page, doc) == page
+    monkeypatch.setattr(os, "lstat", real_lstat)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert "base64" in zd.inline_local_images(page, doc)
+
+
+def test_relative_links_become_absolute_file_uris(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    page = (
+        '<a href="other.md">a</a><a href="sub/x%20y.md#h">b</a><a href="#top">c</a>'
+        '<a href="https://example.org/">d</a><a href="mailto:a@b.c">e</a>'
+        '<a href="../up.md">f</a><a href="%5C%5Chost%5Cs%5Cx.md">g</a>'
+        '<a href="C:/x.md">h</a><a href="?q=1">i</a>'
+    )
+    out = zd.rewrite_relative_links(page, doc)
+    assert f'<a href="{(tmp_path / "other.md").as_uri()}">a</a>' in out
+    assert f'href="{(tmp_path / "sub" / "x y.md").as_uri().replace(" ", "%20")}#h"' in out
+    for kept in (
+        'href="#top"',
+        'href="https://example.org/"',
+        'href="mailto:a@b.c"',
+        'href="../up.md"',
+        'href="%5C%5Chost%5Cs%5Cx.md"',
+        'href="C:/x.md"',
+        'href="?q=1"',
+    ):
+        assert kept in out, kept
+
+
+def test_a_rewritten_relative_link_opens_the_other_document(
+    shell: zd.Shell, doc: Path
+) -> None:
+    import re
+
+    other = doc.parent / "other.md"
+    other.write_text("# Other\n", "utf-8")
+    shell.open(doc)
+    page = zd.rewrite_relative_links('<a href="other.md">x</a>', doc)
+    uri = re.search(r'href="([^"]+)"', page).group(1)
+    shell.handle_link(uri)
+    assert shell.path == other.resolve()
+
+
+def test_a_link_to_a_heading_of_the_open_document_scrolls(
+    shell: zd.Shell, doc: Path
+) -> None:
+    shell.open(doc)
+    pages = len(shell.backend.pages)
+    shell.handle_link(doc.as_uri() + "#install")
+    assert len(shell.backend.pages) == pages  # no reload
+    assert 'getElementById("install")' in shell.backend.js[-1]
+
+
+def test_going_back_to_a_deleted_file_keeps_the_history(shell: zd.Shell, doc: Path) -> None:
+    other = doc.parent / "other.md"
+    other.write_text("# Other\n", "utf-8")
+    failed: list[Path] = []
+    shell.on_open_failed = failed.append
+    shell.open(doc)
+    shell.open(other)
+    doc.unlink()
+    shell.dispatch("back")
+    assert shell.path == other.resolve()
+    assert failed == [doc.resolve()]
+    doc.write_text("# Back\n", "utf-8")
+    shell.dispatch("back")  # the entry was kept: it works once the file is back
+    assert shell.path == doc.resolve()
+
+
+def test_the_watcher_poll_runs_under_the_shell_lock(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    entered: list[bool] = []
+
+    class _Lock:
+        def __enter__(self) -> None:
+            entered.append(True)
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    shell._lock = _Lock()  # type: ignore[assignment]
+    shell.poll_file()
+    assert entered == [True]
+
+
+def test_browser_arguments_keep_what_is_set_and_add_the_privacy_switches() -> None:
+    merged = zd.merge_browser_arguments("--my-flag --no-pings")
+    assert merged.startswith("--my-flag --no-pings")
+    for switch in zd._PRIVACY_BROWSER_ARGUMENTS:
+        assert merged.split().count(switch) == 1
+    assert zd.merge_browser_arguments("").split() == list(zd._PRIVACY_BROWSER_ARGUMENTS)
+    assert zd.merge_browser_arguments(merged) == merged  # idempotent
+
+
+def test_the_desktop_image_check_shares_the_network_path_rule() -> None:
+    import documents
+
+    for mixed in ("/\\h\\s.png", "\\/h/s.png", "//h/s.png"):
+        assert documents.is_network_path(mixed)
+        assert not zd.is_plain_relative_path(mixed)

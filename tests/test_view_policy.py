@@ -117,6 +117,8 @@ _UNC_URIS = [
 _MAYBE_UNC_URIS = [
     "file://///host/share/x.md",
     "file:///%2F%2Fhost%2Fshare%2Fx.png",
+    "file:///%252Fhost/share/x.md",  # a mixed `\\/host` after the second decode
+    "file:///%255C%252Fhost/share/x.md",
 ]
 
 
@@ -169,3 +171,29 @@ def test_no_file_uri_makes_resolve_see_a_network_path(
     action, resolved = _decide_spying_on_resolve(uri, doc, monkeypatch)
     assert action in (Action.IGNORE, Action.CONFIRM_OPEN)
     assert not _network_looking(resolved), resolved
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["\\\\h\\s", "//h/s", "\\/h/s", "/\\h\\s", "\\\\?\\C:\\x", "\\\\.\\pipe", "a\x00b"],
+)
+def test_the_shared_check_calls_every_separator_mix_a_network_path(text: str) -> None:
+    from documents import is_network_path
+
+    assert is_network_path(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/home/u/doc.md",
+        "C:\\Users\\u\\a.md",
+        "C:/Users/u/a.md",
+        "\\rooted\\a.md",
+        "rel/a.md",
+    ],
+)
+def test_the_shared_check_leaves_local_paths_alone(text: str) -> None:
+    from documents import is_network_path
+
+    assert not is_network_path(text)
