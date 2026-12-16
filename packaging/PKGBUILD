@@ -18,7 +18,7 @@ depends=(
 )
 optdepends=('mermaid-cli: render ```mermaid fences (npm install -g @mermaid-js/mermaid-cli)')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/DnaMes/zeile/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('8a5ae641f07bf7cac9770fec22260d95d236c031a2cebae58072ff43974ee411')  # set after the v0.6.1 tag exists
+sha256sums=('f81a3993ceaaba4520f6634d76c5634af87e15b6a1421764f86bcf7a3b64c997')  # v0.6.1 tag archive
 
 package() {
     cd "$pkgname-$pkgver"
