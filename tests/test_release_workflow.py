@@ -4,15 +4,19 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 yaml = pytest.importorskip("yaml")
 
+WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+
 
 def _load_workflow() -> dict[str, Any]:
-    with open(".github/workflows/release.yml", encoding="utf-8") as fh:
+    with open(WORKFLOWS / "release.yml", encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
@@ -55,11 +59,68 @@ def test_no_job_runs_on_always() -> None:
             assert "always()" not in condition, f"{job_name} step must not be always()"
 
 
-def test_no_workflow_can_reach_a_self_hosted_runner() -> None:
-    # Public repo: a self-hosted runner would run fork-PR code on the homelab host.
-    from pathlib import Path
+_HOSTED = re.compile(r"(ubuntu|windows|macos)-[\w.-]+")
+_MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.(\w+)\s*\}\}")
 
-    for path in Path(".github/workflows").glob("*.yml"):
+
+def _runner_labels(job: dict[str, Any]) -> list[str]:
+    """Every runner label a job can end up on; raises ValueError if it cannot tell."""
+    runs_on = job.get("runs-on")
+    if not isinstance(runs_on, str):
+        raise ValueError(f"runs-on must be one plain label, got {runs_on!r}")
+    ref = _MATRIX_REF.fullmatch(runs_on.strip())
+    if ref is None:
+        return [runs_on]
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    values = list(matrix.get(ref.group(1)) or [])
+    values += [i[ref.group(1)] for i in matrix.get("include") or [] if ref.group(1) in i]
+    if not values:
+        raise ValueError(f"cannot resolve {runs_on!r} from the job's matrix")
+    return values
+
+
+def _unhosted(job: dict[str, Any]) -> list[str]:
+    try:
+        labels = _runner_labels(job)
+    except ValueError as exc:
+        return [str(exc)]
+    return [label for label in labels if not _HOSTED.fullmatch(str(label))]
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        {"runs-on": "self-hosted"},
+        {"runs-on": ["self-hosted", "linux"]},
+        {"runs-on": {"group": "homelab"}},
+        {
+            "runs-on": "${{ matrix.os }}",
+            "strategy": {"matrix": {"os": ["ubuntu-24.04", "x"]}},
+        },
+        {"runs-on": "${{ matrix.os }}"},
+        {"runs-on": "${{ vars.RUNNER }}"},
+        {},
+    ],
+)
+def test_the_runner_check_rejects_anything_but_github_hosted_labels(job: dict) -> None:
+    assert _unhosted(job)
+
+
+def test_the_runner_check_accepts_hosted_labels_and_matrices() -> None:
+    assert not _unhosted({"runs-on": "ubuntu-latest"})
+    matrix = {"matrix": {"os": ["ubuntu-24.04", "windows-2025", "macos-15"]}}
+    assert not _unhosted({"runs-on": "${{ matrix.os }}", "strategy": matrix})
+
+
+def test_no_workflow_can_reach_a_self_hosted_runner() -> None:
+    # Public repo: a self-hosted runner would run fork-PR code on the owner's own machine.
+    files = sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
+    assert files, f"no workflow files found under {WORKFLOWS}"
+    for path in files:
         text = path.read_text(encoding="utf-8")
         assert "self-hosted" not in text, path
         assert "CI_RUNNER_LABELS" not in text, path
+        jobs = yaml.safe_load(text).get("jobs") or {}
+        assert jobs, f"{path} defines no jobs"
+        for name, job in jobs.items():
+            assert not _unhosted(job), f"{path.name}: job {name!r} -> {_unhosted(job)}"
