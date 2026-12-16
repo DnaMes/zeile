@@ -16,11 +16,11 @@ readonly SMOKE_RENDER
 test -f "$SMOKE_RENDER"
 
 if command -v dnf >/dev/null 2>&1; then
-    dnf install -y -q cage xorg-x11-server-Xwayland util-linux >/dev/null
+    dnf install -y -q cage xorg-x11-server-Xwayland util-linux ${SMOKE_STRACE:+strace} >/dev/null
 elif command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends cage >/dev/null
+    apt-get install -y -qq --no-install-recommends cage ${SMOKE_STRACE:+strace} >/dev/null
 else
     printf 'unsupported distro\n' >&2
     exit 2
@@ -96,11 +96,16 @@ printf '== the rendered page, WebKit sandbox on\n'
 watch_sandbox &
 watcher=$!
 status=0
-as_user env ZEILE_APP_DIR="$APPDIR/share/zeile" timeout 90 cage -d -- \
+# SMOKE_STRACE=1 names the process that dies and with which signal (debugging aid).
+TRACE=()
+[[ -z "${SMOKE_STRACE:-}" ]] ||
+    TRACE=(strace -f -qq -e trace=execve -e "signal=SIGSEGV,SIGABRT,SIGBUS,SIGILL,SIGTRAP" -o "$HOME/trace.log")
+as_user env ZEILE_APP_DIR="$APPDIR/share/zeile" "${TRACE[@]}" timeout 90 cage -d -- \
     "$APPDIR/AppRun" python3 "$SMOKE_RENDER" > "$HOME/render.log" 2>&1 || status=$?
 kill "$watcher" 2>/dev/null || true
 if [[ "$status" -ne 0 ]] || ! grep -q 'render OK' "$HOME/render.log"; then
     cat "$HOME/render.log" >&2
+    [[ ! -s "$HOME/trace.log" ]] || grep -B1 -E '^[0-9]+ +--- SIG' "$HOME/trace.log" | tail -30 >&2
     printf 'smoke FAILED: render check (exit %s)\n' "$status" >&2
     exit 1
 fi
