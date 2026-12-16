@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import gettext
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 _MO = REPO / "locale" / "de" / "LC_MESSAGES" / "zeile.mo"
@@ -47,6 +50,8 @@ def test_compiled_catalogue_translates_every_template_string() -> None:
 
 def test_template_is_current() -> None:
     """po/zeile.pot lists every string the code marks with _() or _n()."""
+    if shutil.which("xgettext") is None:
+        pytest.skip("xgettext (gettext) not installed")
     result = subprocess.run(
         [
             "xgettext",
@@ -62,9 +67,6 @@ def test_template_is_current() -> None:
         capture_output=True,
         text=True,
     )
-    if result.returncode != 0:
-        import pytest
-
-        pytest.skip(f"xgettext unavailable: {result.stderr.strip()[:80]}")
+    assert result.returncode == 0, result.stderr
     found = _msgids(result.stdout)
     assert found <= _pot_msgids(), sorted(found - _pot_msgids())
