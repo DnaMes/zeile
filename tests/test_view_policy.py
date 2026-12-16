@@ -68,13 +68,12 @@ def test_every_other_scheme_is_ignored(doc: Path, uri: str) -> None:
     assert decide(uri, doc).action is Action.IGNORE
 
 
-@pytest.mark.parametrize(
-    "path", ["/etc/passwd", "/tmp/../etc/passwd", "/tmp/run.sh", "/usr/bin/env"]
-)
-def test_local_files_outside_the_viewer_need_confirmation(doc: Path, path: str) -> None:
-    decision = decide(Path(path).as_uri(), doc)
+@pytest.mark.parametrize("name", ["passwd", "run.sh", "notes.md", "pic.png"])
+def test_local_files_outside_the_viewer_need_confirmation(doc: Path, name: str) -> None:
+    outside = doc.parent.parent / name  # not under the document's directory
+    decision = decide(outside.as_uri(), doc)
     assert decision.action is Action.CONFIRM_OPEN
-    assert decision.target == Path(path).resolve()
+    assert decision.target == outside.resolve()
 
 
 def test_local_non_markdown_non_image_target_needs_confirmation(doc: Path) -> None:

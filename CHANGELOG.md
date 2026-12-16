@@ -7,8 +7,38 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+Findings from a security audit; every markdown file is untrusted because zeile is the default
+handler for `.md` files (#41).
+
+- A link zeile cannot parse (for example one containing a NUL byte) is now refused. Before, a
+  failing link check could let the window load the address itself.
+- A clicked link opens outside zeile only if it is `http`, `https` or `mailto`. Links with any
+  other scheme (`ssh:`, `smb:`, `steam:` and so on) do nothing. A link to a local file that is not
+  markdown or an image (a script, a desktop entry, an HTML or office file) asks first, in a dialog
+  that shows the file name, and never opens silently. If nothing can open a link, zeile says so.
+- With `--enable-mermaid`, `mmdc` now runs in its own temporary directory instead of the folder you
+  started zeile from, and on a timeout it is stopped together with the browser it started. A
+  document renders at most 20 diagrams; failed diagrams are remembered instead of retried on every
+  save; the diagram cache has a size limit.
+- The installer quotes paths correctly in the desktop entry and the launcher, so a space or
+  special character in your home or checkout directory cannot break or hijack them.
+
 ### Fixed
 
+- A link to the open document itself (or `?query` variants of it), or a WebKit reload, no longer
+  replaces the rendered page with the raw markdown source. `#heading` links still scroll in place.
+- Opening another document by link starts at its top instead of at the previous scroll position;
+  re-rendering the same document after an edit still keeps your place.
+- The copy button on a code block copies exactly the text you see. Hidden `<details>` content
+  inside a code block is now shown, and `<br>` copies as a line break.
+- A ` ```mermaid ` fence shown as an example inside a longer fence stays code. A document with
+  thousands of unclosed fences no longer stalls the Mermaid scan.
+- Table-of-contents entries show `&` and `<` instead of `&amp;` and `&lt;`.
+- An empty or relative `XDG_CONFIG_HOME` no longer writes `settings.json` into the current
+  directory. Settings are written atomically, and starting zeile without a theme or font option
+  no longer rewrites the file.
 - The README screenshots no longer print the "No advertising, no tracking" slogan.
 - The deb, rpm, Arch and Flatpak packages did not install `documents.py`, `preferences.py`,
   `launch.py` or `i18n.py`, so the installed app could not start. A test now checks that every
