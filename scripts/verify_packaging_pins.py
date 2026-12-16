@@ -4,7 +4,8 @@
 """Verify AUR and Flathub pins against the GitHub tag archive (not the release tarball).
 
 Arch and Flathub fetch https://github.com/DnaMes/zeile/archive/refs/tags/vX.Y.Z.tar.gz.
-The workflow's dist/zeile-X.Y.Z.tar.gz is a different object (git archive at the tag commit).
+The workflow's dist/zeile-X.Y.Z.tar.gz is a different object
+(git archive at the tag commit).
 """
 
 from __future__ import annotations
@@ -23,9 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PKGBUILD = ROOT / "packaging" / "PKGBUILD"
 SRCINFO = ROOT / "packaging" / ".SRCINFO"
 FLATHUB = ROOT / "packaging" / "flatpak" / "com.erdlabs.zeile.flathub.yml"
-TAG_ARCHIVE_URL = (
-    "https://github.com/DnaMes/zeile/archive/refs/tags/v{version}.tar.gz"
-)
+TAG_ARCHIVE_URL = "https://github.com/DnaMes/zeile/archive/refs/tags/v{version}.tar.gz"
 
 
 def _version() -> str:
@@ -42,7 +41,9 @@ def _pkgbuild_pin() -> tuple[str, str]:
     sum_m = re.search(r"^sha256sums=\(\'([a-f0-9]{64})\'", text, re.MULTILINE)
     url_m = re.search(r'source=\([^:]+::(https://[^"\)]+)', text, re.MULTILINE)
     if not (ver_m and sum_m and url_m):
-        raise ValueError("packaging/PKGBUILD: could not parse pkgver, sha256sums or source URL")
+        raise ValueError(
+            "packaging/PKGBUILD: could not parse pkgver, sha256sums or source URL"
+        )
     return sum_m.group(1), url_m.group(1).replace("$pkgver", ver_m.group(1))
 
 
@@ -59,7 +60,9 @@ def _flathub_pin() -> tuple[str, str]:
     url_m = re.search(r"^\s+url:\s*(\S+)", text, re.MULTILINE)
     sum_m = re.search(r"^\s+sha256:\s*([a-f0-9]{64})", text, re.MULTILINE)
     if not (url_m and sum_m):
-        raise ValueError("com.erdlabs.zeile.flathub.yml: could not parse archive url or sha256")
+        raise ValueError(
+            "com.erdlabs.zeile.flathub.yml: could not parse archive url or sha256"
+        )
     return sum_m.group(1), url_m.group(1)
 
 
@@ -70,7 +73,8 @@ def _flathub_install_paths() -> list[str]:
             continue
         if not stripped.endswith(" /app/share/zeile/"):
             continue
-        payload = stripped.removeprefix("- install -m 644 ").removesuffix(" /app/share/zeile/")
+        payload = stripped.removeprefix("- install -m 644 ")
+        payload = payload.removesuffix(" /app/share/zeile/")
         return payload.split()
     raise ValueError("flathub manifest: could not parse zeile.py install line")
 
@@ -81,7 +85,8 @@ def _assert_archive_contains(archive: Path, version: str, names: list[str]) -> N
         members = {m.name for m in tar.getmembers()}
         missing = [name for name in names if f"{prefix}{name}" not in members]
         if missing:
-            raise ValueError(f"tag archive missing files for Flathub install: {', '.join(missing)}")
+            joined = ", ".join(missing)
+            raise ValueError(f"tag archive missing files for Flathub install: {joined}")
 
 
 def _sha256_file(path: Path) -> str:
@@ -134,7 +139,8 @@ def main() -> int:
         return 1
     if pkg_url != expected_url or flat_url != expected_url:
         print(
-            f"URL mismatch: expected {expected_url}; PKGBUILD={pkg_url}; flathub={flat_url}",
+            f"URL mismatch: expected {expected_url}; "
+            f"PKGBUILD={pkg_url}; flathub={flat_url}",
             file=sys.stderr,
         )
         return 1

@@ -5,7 +5,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-REPO="$(pwd)"
 force=0
 [[ "${1:-}" == "--force" ]] && force=1
 
