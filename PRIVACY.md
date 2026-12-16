@@ -23,7 +23,7 @@ usage statistics, crash reports, or diagnostic data are produced or sent.
 call of any kind — checked 2026-12-16 (the one subprocess is `mmdc`, covered below):
 
 ```sh
-grep -nE 'urlopen|urllib\.request\.(Request|build_opener)|http\.client|socket\.|requests\.|httpx|aiohttp|ftplib|smtplib' code_lang.py documents.py i18n.py launch.py markdown_ext.py mermaid_render.py preferences.py view.py webkitgtk_view.py zeile.py
+grep -nE 'urlopen|urllib\.request\.(Request|build_opener)|http\.client|socket\.|requests\.|httpx|aiohttp|ftplib|smtplib' code_lang.py documents.py i18n.py launch.py markdown_ext.py mermaid_render.py preferences.py view.py webkitgtk_view.py zeile.py zeile_desktop.py
 # no matches
 ```
 

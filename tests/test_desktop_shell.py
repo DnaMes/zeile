@@ -384,15 +384,17 @@ def test_shortcut_overview_names_the_platform_modifier() -> None:
             "darwin",
             Path.home() / "Library" / "Application Support" / "zeile" / "settings.json",
         ),
-        ("linux", Path("XDG-DIR") / "zeile" / "settings.json"),
+        ("linux", Path("xdg") / "zeile" / "settings.json"),
     ],
 )
 def test_settings_live_in_each_platforms_user_config_dir(
-    monkeypatch: pytest.MonkeyPatch, platform: str, expected: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, expected: Path
 ) -> None:
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setenv("APPDATA", "APPDATA-DIR")
-    monkeypatch.setenv("XDG_CONFIG_HOME", "XDG-DIR")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # must be absolute
+    if platform == "linux":
+        expected = tmp_path / expected
     assert preferences._default_settings_path() == expected
 
 
@@ -575,6 +577,6 @@ def test_an_error_in_the_policy_path_blocks_and_does_not_raise(
     def boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("policy blew up")
 
-    monkeypatch.setattr(zd, "_decide_click", boom)
+    monkeypatch.setattr(zd, "decide", boom)
     shell.handle_link("https://example.org/")
     assert shell.opened == []

@@ -17,23 +17,23 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: documents.py
+#: documents.py:60
 msgid "Link to this section"
 msgstr "Link zu diesem Abschnitt"
 
-#: documents.py
+#: documents.py:265
 msgid "Copy"
 msgstr "Kopieren"
 
-#: documents.py
+#: documents.py:266
 msgid "Copy code"
 msgstr "Code kopieren"
 
-#: documents.py
+#: documents.py:379
 msgid "Cannot read file"
 msgstr "Datei kann nicht gelesen werden"
 
-#: mermaid_render.py
+#: mermaid_render.py:270
 msgid ""
 "Mermaid diagram: --enable-mermaid is set but 'mmdc' (mermaid-cli) was not "
 "found on PATH."
@@ -41,260 +41,357 @@ msgstr ""
 "Mermaid-Diagramm: --enable-mermaid ist gesetzt, aber ‚mmdc‘ (mermaid-cli) "
 "wurde im PATH nicht gefunden."
 
-#: mermaid_render.py
+#: mermaid_render.py:273
 msgid "Mermaid render timed out."
 msgstr "Mermaid-Rendering ist abgelaufen."
 
-#: mermaid_render.py
+#: mermaid_render.py:274
 msgid "Mermaid render produced empty output."
 msgstr "Mermaid-Rendering lieferte keine Ausgabe."
 
-#: mermaid_render.py
+#: mermaid_render.py:275
 msgid "Mermaid render produced oversized output."
 msgstr "Mermaid-Rendering lieferte eine zu große Ausgabe."
 
-#: mermaid_render.py
+#: mermaid_render.py:276 mermaid_render.py:279 mermaid_render.py:281
 msgid "Mermaid render failed:"
 msgstr "Mermaid-Rendering fehlgeschlagen:"
 
-#: mermaid_render.py
+#: mermaid_render.py:277
 #, python-format
 msgid "Mermaid diagram not rendered: a document renders at most %d diagrams."
-msgstr "Mermaid-Diagramm nicht gerendert: Ein Dokument rendert höchstens %d Diagramme."
+msgstr ""
+"Mermaid-Diagramm nicht gerendert: Ein Dokument rendert höchstens %d "
+"Diagramme."
 
-#: preferences.py
+#: preferences.py:319
 msgid "Auto (system)"
 msgstr "Automatisch (System)"
 
-#: preferences.py
+#: preferences.py:320
 msgid "GitHub Light"
 msgstr "GitHub Hell"
 
-#: preferences.py
+#: preferences.py:321
 msgid "GitHub Dark"
 msgstr "GitHub Dunkel"
 
-#: preferences.py
+#: preferences.py:322
 msgid "Catppuccin Latte"
 msgstr "Catppuccin Latte"
 
-#: preferences.py
+#: preferences.py:323
 msgid "Catppuccin Frappé"
 msgstr "Catppuccin Frappé"
 
-#: preferences.py
+#: preferences.py:324
 msgid "Catppuccin Macchiato"
 msgstr "Catppuccin Macchiato"
 
-#: preferences.py
+#: preferences.py:325
 msgid "Catppuccin Mocha"
 msgstr "Catppuccin Mocha"
 
-#: preferences.py
+#: preferences.py:326
 msgid "Solarized Light"
 msgstr "Solarized Hell"
 
-#: preferences.py
+#: preferences.py:327
 msgid "Solarized Dark"
 msgstr "Solarized Dunkel"
 
-#: preferences.py
+#: preferences.py:328
 msgid "Gruvbox Light"
 msgstr "Gruvbox Hell"
 
-#: preferences.py
+#: preferences.py:329
 msgid "Gruvbox Dark"
 msgstr "Gruvbox Dunkel"
 
-#: preferences.py
+#: preferences.py:330
 msgid "Nord"
 msgstr "Nord"
 
-#: preferences.py
+#: preferences.py:331
 msgid "Dracula"
 msgstr "Dracula"
 
-#: preferences.py
+#: preferences.py:332
 msgid "Rosé Pine"
 msgstr "Rosé Pine"
 
-#: preferences.py
+#: preferences.py:333
 msgid "Rosé Pine Dawn"
 msgstr "Rosé Pine Dawn"
 
-#: preferences.py
+#: preferences.py:334
 msgid "Tokyo Night"
 msgstr "Tokyo Night"
 
-#: preferences.py
+#: preferences.py:335
 msgid "Tokyo Night Day"
 msgstr "Tokyo Night Day"
 
-#: preferences.py
+#: preferences.py:336
 msgid "Cyberpunk"
 msgstr "Cyberpunk"
 
-#: preferences.py
+#: preferences.py:337
 msgid "VS Code Dark"
 msgstr "VS Code Dark"
 
-#: preferences.py
+#: preferences.py:338
 msgid "One Dark"
 msgstr "One Dark"
 
-#: preferences.py
+#: preferences.py:339
 msgid "Monokai"
 msgstr "Monokai"
 
-#: preferences.py
+#: preferences.py:347
 msgid "System monospace"
 msgstr "System-Monospace"
 
-#: preferences.py
+#: preferences.py:348
 msgid "JetBrains Mono"
 msgstr "JetBrains Mono"
 
-#: preferences.py
+#: preferences.py:349
 msgid "iA Writer Mono"
 msgstr "iA Writer Mono"
 
-#: preferences.py
+#: preferences.py:350
 msgid "Fira Code"
 msgstr "Fira Code"
 
-#: preferences.py
+#: preferences.py:351
 msgid "Cascadia Code"
 msgstr "Cascadia Code"
 
-#: preferences.py
+#: preferences.py:356
 msgid "System"
 msgstr "System"
 
-#: preferences.py
+#: preferences.py:357
 msgid "Inter"
 msgstr "Inter"
 
-#: preferences.py
+#: preferences.py:358
 msgid "Atkinson Hyperlegible"
 msgstr "Atkinson Hyperlegible"
 
-#: preferences.py
+#: preferences.py:359
 msgid "iA Writer Quattro"
 msgstr "iA Writer Quattro"
 
-#: preferences.py
+#: preferences.py:360
 msgid "Noto Serif"
 msgstr "Noto Serif"
 
-#: preferences.py
+#: preferences.py:361
 msgid "IBM Plex Sans"
 msgstr "IBM Plex Sans"
 
-#: zeile.py
-msgid "Start sequence"
-msgstr "Startsequenz"
-
-#: zeile.py
-msgid "Press any key or click to skip"
-msgstr "Beliebige Taste oder Klick zum Überspringen"
-
-#: zeile.py
-msgid "Back (Alt+Left)"
-msgstr "Zurück (Alt+Links)"
-
-#: zeile.py
-msgid "Back"
-msgstr "Zurück"
-
-#: zeile.py
-msgid "Forward (Alt+Right)"
-msgstr "Vorwärts (Alt+Rechts)"
-
-#: zeile.py
-msgid "Forward"
-msgstr "Vorwärts"
-
-#: zeile.py
-msgid "Filter headings…"
-msgstr "Überschriften filtern…"
-
-#: zeile.py
-msgid "Table of contents (Ctrl+T)"
-msgstr "Inhaltsverzeichnis (Strg+T)"
-
-#: zeile.py
-msgid "Table of contents"
-msgstr "Inhaltsverzeichnis"
-
-#: zeile.py
-msgid "Export PDF…"
-msgstr "PDF exportieren…"
-
-#: zeile.py
-msgid "Print (Ctrl+P)"
-msgstr "Drucken (Strg+P)"
-
-#: zeile.py
-msgid "Export PDF"
-msgstr "PDF exportieren"
-
-#: zeile.py
-msgid "Print"
-msgstr "Drucken"
-
-#: zeile.py
-msgid "Unavailable: GTK4 print backends are missing on this system"
-msgstr "Nicht verfügbar: GTK4-Druck-Backends fehlen auf diesem System"
-
-#: zeile.py
-msgid "About zeile"
-msgstr "Über zeile"
-
-#: zeile.py
-msgid "Theme and fonts"
-msgstr "Theme und Schriften"
-
-#: zeile.py
-msgid "Reload (Ctrl+R)"
-msgstr "Neu laden (Strg+R)"
-
-#: zeile.py
-msgid "Reload"
-msgstr "Neu laden"
-
-#: zeile.py
-msgid "Theme"
-msgstr "Theme"
-
-#: zeile.py
-msgid "Body font"
-msgstr "Schrift (Text)"
-
-#: zeile.py
-msgid "Code font"
-msgstr "Schrift (Code)"
-
-#: zeile.py
-msgid "Reading width"
-msgstr "Lesebreite"
-
-#: zeile.py
+#: zeile_desktop.py:113 zeile.py:609
 msgid "Narrow"
 msgstr "Schmal"
 
-#: zeile.py
+#: zeile_desktop.py:113 zeile.py:610
 msgid "Standard"
 msgstr "Standard"
 
-#: zeile.py
+#: zeile_desktop.py:113 zeile.py:611
 msgid "Wide"
 msgstr "Breit"
 
-#: zeile.py
+#: zeile_desktop.py:125
+msgid "File"
+msgstr "Datei"
+
+#: zeile_desktop.py:127
+msgid "Open…"
+msgstr "Öffnen…"
+
+#: zeile_desktop.py:128 zeile.py:464 zeile.py:1191
+msgid "Reload"
+msgstr "Neu laden"
+
+#: zeile_desktop.py:129 zeile.py:435 zeile.py:1197
+msgid "Print"
+msgstr "Drucken"
+
+#: zeile_desktop.py:131 zeile.py:1192
+msgid "Close"
+msgstr "Schließen"
+
+#: zeile_desktop.py:135
+msgid "View"
+msgstr "Ansicht"
+
+#: zeile_desktop.py:137
+msgid "Zoom in"
+msgstr "Vergrößern"
+
+#: zeile_desktop.py:138
+msgid "Zoom out"
+msgstr "Verkleinern"
+
+#: zeile_desktop.py:139
+msgid "Actual size"
+msgstr "Originalgröße"
+
+#: zeile_desktop.py:141 zeile.py:1198
+msgid "Fullscreen"
+msgstr "Vollbild"
+
+#: zeile_desktop.py:145
+msgid "Go"
+msgstr "Gehe zu"
+
+#: zeile_desktop.py:147 zeile.py:378
+msgid "Back"
+msgstr "Zurück"
+
+#: zeile_desktop.py:148 zeile.py:383
+msgid "Forward"
+msgstr "Vorwärts"
+
+#: zeile_desktop.py:152
+msgid "Appearance"
+msgstr "Darstellung"
+
+#: zeile_desktop.py:154 zeile.py:551
+msgid "Theme"
+msgstr "Theme"
+
+#: zeile_desktop.py:156 zeile.py:567
+msgid "Body font"
+msgstr "Schrift (Text)"
+
+#: zeile_desktop.py:164 zeile.py:584
+msgid "Code font"
+msgstr "Schrift (Code)"
+
+#: zeile_desktop.py:172 zeile.py:601
+msgid "Reading width"
+msgstr "Lesebreite"
+
+#: zeile_desktop.py:178
+msgid "Help"
+msgstr "Hilfe"
+
+#: zeile_desktop.py:180 zeile_desktop.py:651 zeile.py:1209 zeile.py:1223
+msgid "Keyboard shortcuts"
+msgstr "Tastenkürzel"
+
+#: zeile_desktop.py:181 zeile_desktop.py:655 zeile.py:447 zeile.py:448
+#: zeile.py:1057
+msgid "About zeile"
+msgstr "Über zeile"
+
+#: zeile_desktop.py:657 zeile.py:1099
+msgid "A small, fast, read-only markdown viewer."
+msgstr "Ein kleiner, schneller, schreibgeschützter Markdown-Betrachter."
+
+#: zeile_desktop.py:659 zeile.py:1118
+msgid "GNU General Public License, version 3"
+msgstr "GNU General Public License, Version 3"
+
+#: zeile_desktop.py:693
+msgid "Minimal markdown viewer."
+msgstr "Minimaler Markdown-Betrachter."
+
+#: zeile_desktop.py:700 zeile.py:1449
+msgid "markdown file to display (omit to pick one in a dialog)"
+msgstr "Anzuzeigende Markdown-Datei (ohne Angabe erscheint ein Auswahldialog)"
+
+#: zeile_desktop.py:706 zeile.py:1455
+msgid ""
+"render ```mermaid fences via mmdc (mermaid-cli); off by default so the base "
+"install needs no Node.js"
+msgstr ""
+"```mermaid-Blöcke über mmdc (mermaid-cli) rendern; standardmäßig aus, damit "
+"die Basisinstallation kein Node.js benötigt"
+
+#: zeile_desktop.py:1064
+msgid "Markdown files"
+msgstr "Markdown-Dateien"
+
+#: zeile_desktop.py:1065
+msgid "All files"
+msgstr "Alle Dateien"
+
+#: zeile_desktop.py:1394
+msgid "zeile cannot make this web view safe, so it will not show any document."
+msgstr ""
+"zeile kann diese Webansicht nicht absichern und zeigt deshalb kein Dokument "
+"an."
+
+#: zeile_desktop.py:1505
+msgid ""
+"zeile needs the Microsoft Edge WebView2 Runtime. Install it, then start "
+"zeile again."
+msgstr ""
+"zeile braucht die Microsoft Edge WebView2 Runtime. Installiere sie und "
+"starte zeile dann erneut."
+
+#: zeile.py:168
+msgid "Start sequence"
+msgstr "Startsequenz"
+
+#: zeile.py:171
+msgid "Press any key or click to skip"
+msgstr "Beliebige Taste oder Klick zum Überspringen"
+
+#: zeile.py:377
+msgid "Back (Alt+Left)"
+msgstr "Zurück (Alt+Links)"
+
+#: zeile.py:382
+msgid "Forward (Alt+Right)"
+msgstr "Vorwärts (Alt+Rechts)"
+
+#: zeile.py:406
+msgid "Filter headings…"
+msgstr "Überschriften filtern…"
+
+#: zeile.py:425
+msgid "Table of contents (Ctrl+T)"
+msgstr "Inhaltsverzeichnis (Strg+T)"
+
+#: zeile.py:426
+msgid "Table of contents"
+msgstr "Inhaltsverzeichnis"
+
+#: zeile.py:432
+msgid "Export PDF…"
+msgstr "PDF exportieren…"
+
+#: zeile.py:433
+msgid "Print (Ctrl+P)"
+msgstr "Drucken (Strg+P)"
+
+#: zeile.py:434 zeile.py:1138
+msgid "Export PDF"
+msgstr "PDF exportieren"
+
+#: zeile.py:439
+msgid "Unavailable: GTK4 print backends are missing on this system"
+msgstr "Nicht verfügbar: GTK4-Druck-Backends fehlen auf diesem System"
+
+#: zeile.py:452 zeile.py:453
+msgid "Theme and fonts"
+msgstr "Theme und Schriften"
+
+#: zeile.py:463
+msgid "Reload (Ctrl+R)"
+msgstr "Neu laden (Strg+R)"
+
+#: zeile.py:816
 msgid "Could not open the link"
 msgstr "Der Link konnte nicht geöffnet werden"
 
-#: zeile.py
+#: zeile.py:818
 #, python-format
 msgid ""
 "No application could open this address:\n"
@@ -303,139 +400,107 @@ msgstr ""
 "Keine Anwendung konnte diese Adresse öffnen:\n"
 "%s"
 
-#: zeile.py
+#: zeile.py:833
 msgid "Open this file with another application?"
 msgstr "Diese Datei mit einer anderen Anwendung öffnen?"
 
-#: zeile.py
+#: zeile.py:835
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: zeile.py
+#: zeile.py:835
 msgid "Open"
 msgstr "Öffnen"
 
-#: zeile.py
+#: zeile.py:935
 msgid "No matches"
 msgstr "Keine Treffer"
 
-#: zeile.py
+#: zeile.py:937
 #, python-format
 msgid "%d match"
 msgid_plural "%d matches"
 msgstr[0] "%d Treffer"
 msgstr[1] "%d Treffer"
 
-#: zeile.py
+#: zeile.py:980
 #, python-format
 msgid "%s word"
 msgid_plural "%s words"
 msgstr[0] "%s Wort"
 msgstr[1] "%s Wörter"
 
-#: zeile.py
+#: zeile.py:982
 #, python-format
 msgid "~%d min read"
 msgid_plural "~%d min read"
 msgstr[0] "~%d Min. Lesezeit"
 msgstr[1] "~%d Min. Lesezeit"
 
-#: zeile.py
+#: zeile.py:985
 #, python-format
 msgid "%d section"
 msgid_plural "%d sections"
 msgstr[0] "%d Abschnitt"
 msgstr[1] "%d Abschnitte"
 
-#: zeile.py
+#: zeile.py:995
 msgid "No headings found"
 msgstr "Keine Überschriften vorhanden"
 
-#: zeile.py
+#: zeile.py:1061
 msgid "_Close"
 msgstr "_Schließen"
 
-#: zeile.py
+#: zeile.py:1096
 #, python-brace-format
 msgid "Version {version}"
 msgstr "Version {version}"
 
-#: zeile.py
-msgid "A small, fast, read-only markdown viewer."
-msgstr "Ein kleiner, schneller, schreibgeschützter Markdown-Betrachter."
-
-#: zeile.py
-msgid "GNU General Public License, version 3"
-msgstr "GNU General Public License, Version 3"
-
-#: zeile.py
-msgid "Close"
-msgstr "Schließen"
-
-#: zeile.py
+#: zeile.py:1193
 msgid "Zoom"
 msgstr "Zoom"
 
-#: zeile.py
+#: zeile.py:1194
 msgid "Find"
 msgstr "Suchen"
 
-#: zeile.py
+#: zeile.py:1195
 msgid "Back / Forward"
 msgstr "Zurück / Vorwärts"
 
-#: zeile.py
+#: zeile.py:1196
 msgid "Outline"
 msgstr "Gliederung"
 
-#: zeile.py
-msgid "Fullscreen"
-msgstr "Vollbild"
-
-#: zeile.py
+#: zeile.py:1199
 msgid "This help"
 msgstr "Diese Hilfe"
 
-#: zeile.py
-msgid "Keyboard shortcuts"
-msgstr "Tastenkürzel"
-
-#: zeile.py
+#: zeile.py:1415
 msgid "Open markdown file"
 msgstr "Markdown-Datei öffnen"
 
-#: zeile.py
+#: zeile.py:1443
 msgid "Minimal GTK4 markdown viewer."
 msgstr "Minimaler GTK4-Markdown-Betrachter."
 
-#: zeile.py
-msgid "markdown file to display (omit to pick one in a dialog)"
-msgstr "Anzuzeigende Markdown-Datei (ohne Angabe erscheint ein Auswahldialog)"
-
-#: zeile.py
-msgid ""
-"render ```mermaid fences via mmdc (mermaid-cli); off by default so the base "
-"install needs no Node.js"
-msgstr ""
-"```mermaid-Blöcke über mmdc (mermaid-cli) rendern; standardmäßig aus, damit "
-"die Basisinstallation kein Node.js benötigt"
-
-#: zeile.py
+#: zeile.py:1462
 msgid "enable WebKit developer tools (same as setting ZEILE_DEBUG)"
 msgstr "WebKit-Entwicklerwerkzeuge aktivieren (wie das Setzen von ZEILE_DEBUG)"
 
-#: zeile.py
+#: zeile.py:1468
 msgid "start with a theme (saved selection is used otherwise)"
 msgstr ""
 "Mit einem Design starten (sonst wird die gespeicherte Auswahl verwendet)"
 
-#: zeile.py
+#: zeile.py:1474
 msgid "body font selection (saved selection is used otherwise)"
 msgstr ""
 "Auswahl der Fließtext-Schriftart (sonst wird die gespeicherte Auswahl "
 "verwendet)"
 
-#: zeile.py
+#: zeile.py:1480
 msgid "monospace/code font selection (saved selection is used otherwise)"
 msgstr ""
 "Auswahl der Monospace-/Code-Schriftart (sonst wird die gespeicherte Auswahl "

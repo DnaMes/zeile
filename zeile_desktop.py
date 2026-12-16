@@ -32,7 +32,6 @@ import argparse
 import base64
 import functools
 import html
-import inspect
 import json
 import os
 import re
@@ -472,17 +471,6 @@ def system_prefers_dark() -> bool:
     return False
 
 
-def _decide_click(uri: str, document: Path):
-    """view.decide() for something the user clicked.
-
-    `user_navigation` exists once the audit-hardening policy lands; without it the
-    plain two-argument call is the same decision for every link this shell sees.
-    """
-    if "user_navigation" in inspect.signature(decide).parameters:
-        return decide(uri, document, user_navigation=True)
-    return decide(uri, document)
-
-
 class Shell:
     """The viewer's behaviour, independent of which webview shows it."""
 
@@ -596,7 +584,7 @@ class Shell:
 
     def _handle_link(self, uri: str) -> None:
         assert self.path is not None
-        decision = _decide_click(uri, self.path)
+        decision = decide(uri, self.path, user_navigation=True)
         if decision.action is Action.COPY:
             self.copy_code_block(decision.copy_index)
         elif decision.action is Action.NAVIGATE and decision.target is not None:

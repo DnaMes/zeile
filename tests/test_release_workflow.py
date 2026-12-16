@@ -72,6 +72,7 @@ _HOSTED_LABELS = frozenset(
         "windows-2022",
         "macos-latest",
         "macos-15",
+        "macos-15-intel",
         "macos-14",
         "macos-13",
     }
@@ -141,6 +142,9 @@ def test_no_workflow_can_reach_a_self_hosted_runner() -> None:
         jobs = yaml.safe_load(text).get("jobs") or {}
         assert jobs, f"{path} defines no jobs"
         for name, job in jobs.items():
+            if "uses" in job:  # a reusable workflow: its own file is checked here too
+                assert str(job["uses"]).startswith("./.github/workflows/"), name
+                continue
             assert not _unhosted(job), f"{path.name}: job {name!r} -> {_unhosted(job)}"
 
 

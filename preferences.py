@@ -116,7 +116,9 @@ def _default_settings_path() -> Path:
         # The XDG spec: an empty or relative value is invalid and must be ignored.
         config_home = os.environ.get("XDG_CONFIG_HOME") or ""
         base = (
-            Path(config_home) if Path(config_home).is_absolute() else Path.home() / ".config"
+            Path(config_home)
+            if Path(config_home).is_absolute()
+            else Path.home() / ".config"
         )
     return base / "zeile" / "settings.json"
 
