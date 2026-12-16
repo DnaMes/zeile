@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
     tags: ["*"]
   pull_request:
 
@@ -77,6 +77,7 @@ jobs:
           tests/test_mermaid_render.py
           tests/test_core_isolation.py
           tests/test_view_policy.py
+          tests/test_desktop_shell.py
 
   distro:
     name: distro (${{ matrix.image }})

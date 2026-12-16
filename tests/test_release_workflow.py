@@ -46,7 +46,8 @@ def test_draft_false_appears_only_as_last_step_of_attach_packages() -> None:
 
 def test_needs_chain_keeps_strict_dependencies() -> None:
     workflow = _load_workflow()
-    assert workflow["jobs"]["attach-packages"]["needs"] == "packages"
+    assert set(workflow["jobs"]["attach-packages"]["needs"]) == {"packages", "desktop"}
+    assert workflow["jobs"]["desktop"]["needs"] == "validate-and-package"
     assert workflow["jobs"]["packages"]["needs"] == "validate-and-package"
 
 
@@ -141,3 +142,26 @@ def test_no_workflow_can_reach_a_self_hosted_runner() -> None:
         assert jobs, f"{path} defines no jobs"
         for name, job in jobs.items():
             assert not _unhosted(job), f"{path.name}: job {name!r} -> {_unhosted(job)}"
+
+
+def test_desktop_packages_ride_the_release_with_checksums() -> None:
+    release = _load_workflow()
+    assert release["jobs"]["desktop"]["uses"] == "./.github/workflows/build-desktop.yml"
+    attach = release["jobs"]["attach-packages"]["steps"]
+    upload = next(
+        step for step in attach if "gh release upload" in str(step.get("run", ""))
+    )
+    for suffix in ("zip", "exe", "dmg"):
+        assert f"*.{suffix}" in upload["run"], suffix
+
+    with open(".github/workflows/build-desktop.yml", encoding="utf-8") as fh:
+        build = yaml.safe_load(fh)
+    triggers = build.get(True) or build["on"]  # PyYAML reads the key `on` as True
+    assert {"push", "pull_request", "workflow_call"} <= set(triggers)
+    assert build["jobs"]["windows"]["runs-on"] == "windows-latest"
+    assert build["jobs"]["macos"]["runs-on"] == "${{ matrix.runner }}"
+    runners = {m["runner"] for m in build["jobs"]["macos"]["strategy"]["matrix"]["include"]}
+    assert all(r.startswith("macos-") for r in runners)
+    for job in build["jobs"].values():
+        steps = " ".join(str(step.get("run", "")) for step in job["steps"])
+        assert "--self-test" in steps, "every package job smoke-tests the built binary"

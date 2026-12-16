@@ -90,7 +90,7 @@ jobs:
         run: |
           version="${RELEASE_TAG#v}"
           # published later by attach-packages so users never see a
-          # release whose deb/rpm is still missing
+          # release whose deb/rpm/Windows/macOS packages are still missing
           gh release create "$RELEASE_TAG" \
             "dist/zeile-${version}.tar.gz" \
             dist/SHA256SUMS \
@@ -140,9 +140,18 @@ jobs:
           # Only needed until attach-packages has copied them to the release (LEARNINGS 10.1).
           retention-days: 1
 
+  desktop:
+    # Windows x64 and macOS packages: built on native runners by the same workflow
+    # that runs on every branch push, so a tag build is never the first build.
+    name: Build the Windows and macOS packages
+    needs: validate-and-package
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      retention-days: 1
+
   attach-packages:
     name: Attach packages to the release
-    needs: packages
+    needs: [packages, desktop]
     runs-on: ubuntu-latest  # public repo: GitHub-hosted only (#38)
     timeout-minutes: 10
     steps:
@@ -160,8 +169,10 @@ jobs:
         run: |
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir pkgs
           # drop lines of an earlier run so a re-run does not duplicate them
-          (cd pkgs && sed -i '/\.\(deb\|rpm\)$/d' SHA256SUMS && sha256sum *.deb *.rpm >> SHA256SUMS)
-          gh release upload "$RELEASE_TAG" pkgs/*.deb pkgs/*.rpm pkgs/SHA256SUMS \
+          (cd pkgs && sed -i '/\.\(deb\|rpm\|zip\|exe\|dmg\)$/d' SHA256SUMS \
+            && sha256sum *.deb *.rpm *.zip *.exe *.dmg >> SHA256SUMS)
+          gh release upload "$RELEASE_TAG" \
+            pkgs/*.deb pkgs/*.rpm pkgs/*.zip pkgs/*.exe pkgs/*.dmg pkgs/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Publish the release

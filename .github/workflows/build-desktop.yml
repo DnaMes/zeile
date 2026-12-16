@@ -1,0 +1,220 @@
+name: Build desktop packages
+
+# Windows x64 (portable zip + Inno Setup installer) and macOS (dmg + zip), each built
+# on a native GitHub-hosted runner: nothing is cross-compiled or emulated. Every job
+# first runs the shell's pure tests and the real-webview self-test from source, then
+# builds, then starts the built binary with --self-test as its smoke step.
+# release.yml calls this workflow on a v*.*.* tag and attaches the artefacts.
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+    paths:
+      - "zeile_desktop.py"
+      - "documents.py"
+      - "preferences.py"
+      - "view.py"
+      - "i18n.py"
+      - "launch.py"
+      - "markdown_ext.py"
+      - "code_lang.py"
+      - "mermaid_render.py"
+      - "assets/**"
+      - "locale/**"
+      - "icons/**"
+      - "pyproject.toml"
+      - "tests/test_desktop_*.py"
+      - "tests/test_core_isolation.py"
+      - "packaging/desktop/**"
+      - "packaging/windows/**"
+      - "packaging/macos/**"
+      - ".github/workflows/build-desktop.yml"
+  pull_request:
+    paths:
+      - "zeile_desktop.py"
+      - "documents.py"
+      - "preferences.py"
+      - "view.py"
+      - "i18n.py"
+      - "launch.py"
+      - "markdown_ext.py"
+      - "code_lang.py"
+      - "mermaid_render.py"
+      - "assets/**"
+      - "locale/**"
+      - "icons/**"
+      - "pyproject.toml"
+      - "tests/test_desktop_*.py"
+      - "tests/test_core_isolation.py"
+      - "packaging/desktop/**"
+      - "packaging/windows/**"
+      - "packaging/macos/**"
+      - ".github/workflows/build-desktop.yml"
+  workflow_call:
+    inputs:
+      retention-days:
+        description: "How long the package artefacts are kept"
+        type: number
+        default: 14
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 (portable zip and installer)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/desktop/requirements.txt
+
+      - name: Python dependencies
+        run: python -m pip install -r packaging/desktop/requirements.txt
+
+      - name: Version
+        run: |
+          $v = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          python scripts/check_version.py $v
+
+      - name: WebView2 runtime (install it if the runner image lacks it)
+        run: |
+          $guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $keys = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$guid",
+                  "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid",
+                  "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$guid"
+          $found = $keys | Where-Object { Test-Path $_ } | ForEach-Object { (Get-ItemProperty $_).pv }
+          if ($found) { "WebView2 runtime present: $found"; exit 0 }
+          "WebView2 runtime missing, installing the Evergreen bootstrapper"
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\wv2.exe"
+          Start-Process "$env:RUNNER_TEMP\wv2.exe" -ArgumentList '/silent','/install' -Wait
+          $keys | Where-Object { Test-Path $_ } | ForEach-Object { (Get-ItemProperty $_).pv }
+
+      - name: Shell tests and the real-window script/network test (from source)
+        run: python -m pytest -q -s -rA tests/test_desktop_shell.py tests/test_desktop_integration.py tests/test_core_isolation.py
+
+      - name: Build the portable zip and the installer
+        run: pwsh packaging/windows/build-windows.ps1 -Version $env:VERSION
+
+      - name: Smoke - portable build (unzipped to a new folder, started headless-ish)
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'portable'
+          7z x "dist/zeile-$env:VERSION-windows-x64-portable.zip" "-o$dir" | Out-Null
+          $exe = "$dir\zeile-$env:VERSION-windows-x64-portable\zeile.exe"
+          $report = Join-Path $env:RUNNER_TEMP 'portable-report.json'
+          $p = Start-Process $exe -ArgumentList '--self-test','--self-test-report',$report -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0) { throw "portable self-test exit code $($p.ExitCode)" }
+          # settings stay out of the folder: nothing was written next to the exe
+          $extra = Get-ChildItem "$dir\zeile-$env:VERSION-windows-x64-portable" -Recurse -File |
+            Where-Object { $_.Name -match 'settings|\.json$' -and $_.FullName -notmatch '_internal' }
+          if ($extra) { throw "unexpected files next to the exe: $($extra.FullName)" }
+
+      - name: Smoke - installer (per-user install, run, uninstall, nothing left)
+        run: |
+          $setup = "dist\zeile-$env:VERSION-windows-x64-setup.exe"
+          $dir = Join-Path $env:LOCALAPPDATA 'zeile-ci-install'
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=assoc',"/DIR=$dir","/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40; throw "setup exit code $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\zeile.exe")) { throw 'zeile.exe not installed' }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\zeile.lnk'
+          if (-not (Test-Path $lnk)) { throw "Start menu entry missing: $lnk" }
+          if (-not (Test-Path 'HKCU:\Software\Classes\zeile.markdown\shell\open\command')) { throw 'Open-with association missing' }
+          if ((Get-Item 'HKCU:\Software\Classes\.md\OpenWithProgids').Property -notcontains 'zeile.markdown') { throw '.md OpenWithProgids entry missing' }
+          $report = Join-Path $env:RUNNER_TEMP 'installed-report.json'
+          $r = Start-Process "$dir\zeile.exe" -ArgumentList '--self-test','--self-test-report',$report -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report }
+          if ($r.ExitCode -ne 0) { throw "installed self-test exit code $($r.ExitCode)" }
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if ($u.ExitCode -ne 0) { throw "uninstaller exit code $($u.ExitCode)" }
+          if (Test-Path "$dir\zeile.exe") { throw 'zeile.exe survived the uninstall' }
+          if (Test-Path $lnk) { throw 'Start menu entry survived the uninstall' }
+          if (Test-Path 'HKCU:\Software\Classes\zeile.markdown') { throw 'file association survived the uninstall' }
+          if ((Test-Path 'HKCU:\Software\Classes\.md\OpenWithProgids') -and ((Get-Item 'HKCU:\Software\Classes\.md\OpenWithProgids').Property -contains 'zeile.markdown')) { throw 'OpenWithProgids entry survived the uninstall' }
+          'installer: installed, ran, uninstalled cleanly'
+
+      - name: Package artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-x64
+          path: |
+            dist/zeile-*-windows-x64-portable.zip
+            dist/zeile-*-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days || 14 }}
+
+  macos:
+    name: macOS ${{ matrix.arch }} (dmg and zip)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/desktop/requirements.txt
+
+      - name: Python dependencies
+        run: python -m pip install -r packaging/desktop/requirements.txt
+
+      - name: Version
+        run: |
+          v="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          python scripts/check_version.py "$v"
+          test "$(uname -m)" = "${{ matrix.arch }}"
+
+      - name: Shell tests and the real-window script/network test (from source)
+        run: python -m pytest -q -s -rA tests/test_desktop_shell.py tests/test_desktop_integration.py tests/test_core_isolation.py
+
+      - name: Build the .app, the zip and the dmg
+        run: packaging/macos/build-macos.sh "$VERSION" "${{ matrix.arch }}"
+
+      - name: Smoke - the built .app (started headless-ish)
+        run: |
+          app=dist/pyi/zeile.app
+          "$app/Contents/MacOS/zeile" --self-test --self-test-report "$RUNNER_TEMP/app-report.json" || rc=$?
+          cat "$RUNNER_TEMP/app-report.json" || true
+          exit "${rc:-0}"
+
+      - name: Smoke - the zip and the dmg unpack and start
+        run: |
+          base="dist/zeile-$VERSION-macos-${{ matrix.arch }}"
+          mkdir "$RUNNER_TEMP/unzip"
+          ditto -x -k "$base.zip" "$RUNNER_TEMP/unzip"
+          codesign --verify --deep --strict "$RUNNER_TEMP/unzip/zeile.app"
+          "$RUNNER_TEMP/unzip/zeile.app/Contents/MacOS/zeile" --self-test --self-test-report "$RUNNER_TEMP/zip-report.json" || rc=$?
+          cat "$RUNNER_TEMP/zip-report.json" || true
+          test "${rc:-0}" = 0
+          hdiutil attach "$base.dmg" -mountpoint "$RUNNER_TEMP/dmg" -nobrowse -quiet
+          test -d "$RUNNER_TEMP/dmg/zeile.app"
+          test -L "$RUNNER_TEMP/dmg/Applications"
+          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/zeile.app"
+          hdiutil detach "$RUNNER_TEMP/dmg" -quiet
+
+      - name: Package artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: |
+            dist/zeile-*-macos-*.dmg
+            dist/zeile-*-macos-*.zip
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days || 14 }}
