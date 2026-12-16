@@ -4,9 +4,9 @@
 """Check that zeile's hand-maintained version copies agree.
 
 The application intentionally remains a dependency-light script rather than a
-Python package with a build backend, so the version appears in three files:
-the project metadata, the About dialog, and the Arch package recipe. This
-script makes the old release-checklist warning machine-checkable and is used
+Python package with a build backend, so the version appears in four files:
+the project metadata, the About dialogs of the two shells, and the Arch package
+recipe. This script makes the old release-checklist warning machine-checkable and is used
 by the release workflow before an artifact is published.
 """
 
@@ -25,10 +25,12 @@ def read_versions() -> dict[str, str]:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     zeile = (ROOT / "zeile.py").read_text(encoding="utf-8")
     pkgbuild = (ROOT / "packaging" / "PKGBUILD").read_text(encoding="utf-8")
+    desktop = (ROOT / "zeile_desktop.py").read_text(encoding="utf-8")
 
     for name, pattern, text in (
         ("pyproject.toml", r'^version\s*=\s*"([^"]+)"$', pyproject),
         ("zeile.py", r'^__version__\s*=\s*"([^"]+)"$', zeile),
+        ("zeile_desktop.py", r'^__version__\s*=\s*"([^"]+)"$', desktop),
         ("packaging/PKGBUILD", r"^pkgver=([^\n]+)$", pkgbuild),
     ):
         match = re.search(pattern, text, re.MULTILINE)

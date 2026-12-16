@@ -1,0 +1,420 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
+"""The pure parts of the Windows/macOS shell: no webview, no display, any OS."""
+
+from __future__ import annotations
+
+import base64
+import sys
+from pathlib import Path
+
+import pytest
+
+import documents
+import preferences
+import zeile_desktop as zd
+
+SETTINGS = {
+    "theme": "nord",
+    "body_font": "system",
+    "code_font": "system",
+    "reading_width": "standard",
+    "zoom": "1.0",
+    "window_w": "900",
+    "window_h": "1000",
+    "window_maximized": "false",
+    "intro_seen": "true",
+}
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+    "iZk9HQAAAABJRU5ErkJggg=="
+)
+
+
+class FakeBackend:
+    def __init__(self) -> None:
+        self.pages: list[str] = []
+        self.js: list[str] = []
+        self.copied: list[str] = []
+        self.titles: list[str] = []
+        self.messages: list[tuple[str, str]] = []
+        self.chosen: Path | None = None
+        self.closed = False
+        self.scroll: object = 0
+
+    def load_html(self, page: str) -> None:
+        self.pages.append(page)
+
+    def run_js(self, js: str) -> None:
+        self.js.append(js)
+
+    def eval_js(self, js: str) -> object:
+        return self.scroll
+
+    def set_title(self, title: str) -> None:
+        self.titles.append(title)
+
+    def copy_text(self, text: str) -> None:
+        self.copied.append(text)
+
+    def choose_file(self, start_dir: Path | None) -> Path | None:
+        return self.chosen
+
+    def show_message(self, title: str, text: str) -> None:
+        self.messages.append((title, text))
+
+    def toggle_fullscreen(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def doc(tmp_path: Path) -> Path:
+    path = tmp_path / "doc.md"
+    path.write_text(
+        "# Title\n\n```python\nprint('a')\n```\n\n```sh\necho b\n```\n", "utf-8"
+    )
+    return path
+
+
+@pytest.fixture
+def shell(tmp_path: Path):
+    backend = FakeBackend()
+    opened: list[str] = []
+    sh = zd.Shell(
+        backend,
+        dict(SETTINGS),
+        settings_path=tmp_path / "settings.json",
+        opener=lambda uri: opened.append(uri) or True,
+    )
+    sh.opened = opened  # type: ignore[attr-defined]
+    return sh
+
+
+# -- one render, one menu ---------------------------------------------------- #
+
+
+def test_build_html_is_the_core_render(doc: Path) -> None:
+    expected, _toc, _codes = documents.render(
+        doc, enable_mermaid=False, dark=False, theme_id="nord", reading_width="standard"
+    )
+    assert zd.build_html(doc, SETTINGS) == expected
+
+
+def test_menu_is_one_definition_for_both_platforms(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    windows = zd.menu_items()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert zd.menu_items() == windows
+
+
+def test_every_menu_item_has_a_unique_label_and_a_working_action(
+    shell: zd.Shell, doc: Path
+) -> None:
+    items = zd.flat_menu_items()
+    labels = [i.label for i in items]
+    assert len(labels) == len(set(labels)), "labels are how native accelerators are matched"
+    shell.open(doc)
+    for item in items:
+        shell.dispatch(item.key)  # must not raise
+    accels = [i.accel for i in items if i.accel]
+    assert len(accels) == len(set(accels))
+    for accel in accels:
+        mods, key = zd.parse_accel(accel)
+        assert key and mods <= {"mod", "shift"}
+
+
+def test_menu_labels_have_a_german_translation() -> None:
+    import gettext
+
+    translation = gettext.translation(
+        "zeile", localedir=Path(documents.__file__).parent / "locale", languages=["de"]
+    )
+    # Theme and font names are brand names; every other label must be translated.
+    own = [i for i in zd.flat_menu_items() if ":" not in i.key]
+    missing = [i.label for i in own if translation.gettext(i.label) == i.label]
+    assert missing == []
+
+
+# -- images ------------------------------------------------------------------ #
+
+
+def test_local_images_are_inlined_and_nothing_else(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a b.png").write_bytes(PNG)
+    (tmp_path / "doc.txt").write_text("secret", "utf-8")
+    outside = tmp_path.parent / "outside.png"
+    outside.write_bytes(PNG)
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    page = (
+        '<img src="sub/a%20b.png" alt="ok">'
+        '<img src="../outside.png">'
+        '<img src="http://127.0.0.1:9/x.png">'
+        '<img src="doc.txt">'
+        '<img src="C:\\Users\\x.png">'
+        '<img src="/etc/passwd.png">'
+        '<img src="missing.png">'
+    )
+    out = zd.inline_local_images(page, doc)
+    assert out.count("data:image/png;base64,") == 1
+    assert 'src="../outside.png"' in out
+    assert 'src="http://127.0.0.1:9/x.png"' in out
+    assert 'src="doc.txt"' in out
+    assert 'src="/etc/passwd.png"' in out
+    assert 'src="missing.png"' in out
+
+
+def test_oversized_images_stay_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.png").write_bytes(PNG)
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    monkeypatch.setattr(zd, "MAX_INLINE_IMAGE_BYTES", 10)
+    assert "data:" not in zd.inline_local_images('<img src="a.png">', doc)
+
+
+# -- watching ---------------------------------------------------------------- #
+
+
+def test_watcher_reports_a_stable_change_once(tmp_path: Path) -> None:
+    f = tmp_path / "a.md"
+    f.write_text("one", "utf-8")
+    w = zd.MtimeWatcher(f)
+    assert w.poll() is False
+    f.write_text("two!", "utf-8")
+    assert w.poll() is False  # first sight of the new signature: wait for it to settle
+    assert w.poll() is True
+    assert w.poll() is False
+
+
+def test_watcher_survives_rename_and_create(tmp_path: Path) -> None:
+    f = tmp_path / "a.md"
+    f.write_text("one", "utf-8")
+    w = zd.MtimeWatcher(f)
+    f.rename(tmp_path / "a.md~")  # the editor's save: old file moves away ...
+    assert w.poll() is False  # ... a missing file is never a change
+    assert w.poll() is False
+    f.write_text("brand new content", "utf-8")  # ... and the new one appears
+    assert w.poll() is False
+    assert w.poll() is True
+
+
+def test_reload_keeps_the_page_while_the_file_is_missing(
+    shell: zd.Shell, doc: Path
+) -> None:
+    shell.open(doc)
+    pages = len(shell.backend.pages)
+    doc.rename(doc.with_suffix(".md~"))
+    shell.reload()
+    assert len(shell.backend.pages) == pages  # nothing loaded, so nothing went blank
+
+
+def test_reload_restores_scroll_after_load(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.backend.scroll = 420
+    shell.reload()
+    shell.on_loaded()
+    assert "window.scrollTo(0,420)" in shell.backend.js[-1]
+
+
+# -- navigation policy ------------------------------------------------------- #
+
+
+def test_guard_allows_only_the_load_the_shell_started() -> None:
+    blocked: list[str] = []
+    guard = zd.NavigationGuard(blocked.append)
+    assert guard.allow("http://127.0.0.1:1/") is False  # nothing expected: cancel
+    guard.expect_load()
+    assert guard.allow("http://127.0.0.1:1/") is False  # expected, but not our kind of URI
+    guard.expect_load()
+    assert guard.allow("data:text/html;base64,AAAA") is True
+    assert guard.allow("data:text/html;base64,AAAA") is False  # a second load is not ours
+    assert blocked == [
+        "http://127.0.0.1:1/",
+        "http://127.0.0.1:1/",
+        "data:text/html;base64,AAAA",
+    ]
+
+
+def test_guard_lets_heading_anchors_stay() -> None:
+    guard = zd.NavigationGuard()
+    guard.expect_load()
+    assert guard.allow("about:blank")
+    assert guard.allow("about:blank#section") is True
+    assert guard.allow("about:blankx#section") is False
+
+
+def test_guard_cancels_a_navigation_to_a_file_or_network_uri() -> None:
+    blocked: list[str] = []
+    guard = zd.NavigationGuard(blocked.append)
+    guard.expect_load()
+    guard.allow("about:blank")
+    for uri in (
+        "file:///C:/Windows/system32/calc.exe",
+        "javascript:alert(1)",
+        "https://x.test/",
+    ):
+        assert guard.allow(uri) is False
+    assert len(blocked) == 3
+
+
+def test_links_go_through_view_decide(shell: zd.Shell, doc: Path) -> None:
+    other = doc.parent / "other.md"
+    other.write_text("# Other\n", "utf-8")
+    shell.open(doc)
+    shell.handle_link("https://example.org/a")
+    shell.handle_link("mailto:a@example.org")
+    assert shell.opened == ["https://example.org/a", "mailto:a@example.org"]
+    shell.handle_link(other.as_uri())
+    assert shell.path == other.resolve()
+    shell.dispatch("back")
+    assert shell.path == doc.resolve()
+    shell.dispatch("forward")
+    assert shell.path == other.resolve()
+
+
+def test_external_opener_refuses_files_paths_and_odd_schemes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(zd.webbrowser, "open", lambda uri: calls.append(uri) or True)
+    for uri in (
+        "file:///C:/Users/x/run.exe",
+        "C:\\Users\\x\\run.exe",
+        "javascript:alert(1)",
+        "vbscript:x",
+        "ms-msdt:/id",
+        "zeile-copy://0",
+        "",
+    ):
+        assert zd.open_external(uri) is False
+    assert calls == []
+    assert zd.open_external("https://example.org/") is True
+    assert calls == ["https://example.org/"]
+
+
+def test_a_windows_path_link_is_not_navigated_or_opened(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    pages = len(shell.backend.pages)
+    shell.handle_link("C:\\Users\\someone\\secret.md")
+    assert len(shell.backend.pages) == pages
+    assert shell.opened == [
+        r"C:\Users\someone\secret.md"
+    ]  # only an injected opener sees it
+
+
+def test_copy_button_copies_that_block_only(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.handle_link("zeile-copy://1")
+    assert shell.backend.copied == ["echo b\n"] or shell.backend.copied == ["echo b"]
+    shell.handle_link("zeile-copy://9")  # out of range: silent no-op
+    shell.handle_link("zeile-copy://x")
+    assert len(shell.backend.copied) == 1
+    assert "a.code-copy[href='zeile-copy://1']" in shell.backend.js[-1]
+
+
+def test_a_locked_shell_renders_and_opens_nothing(shell: zd.Shell, doc: Path) -> None:
+    shell.locked = True
+    shell.open(doc)
+    shell.dispatch("reload")
+    shell.handle_link("https://example.org/")
+    assert shell.backend.pages == [] and shell.opened == []
+
+
+# -- settings through the menu ----------------------------------------------- #
+
+
+def test_zoom_and_theme_are_clamped_validated_and_saved(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    for _ in range(40):
+        shell.dispatch("zoom_in")
+    assert shell.zoom == zd.ZOOM_MAX
+    shell.dispatch("zoom_reset")
+    assert shell.zoom == 1.0
+    shell.dispatch("theme:dracula")
+    assert preferences.load_settings(path=shell.settings_path)["theme"] == "dracula"
+    shell.dispatch("theme:not-a-theme")
+    assert preferences.load_settings(path=shell.settings_path)["theme"] == "auto"
+    assert "<html data-theme" not in shell.backend.pages[-1]  # auto: no attribute
+
+
+def test_open_failure_is_reported_not_raised(shell: zd.Shell, tmp_path: Path) -> None:
+    failed: list[Path] = []
+    shell.on_open_failed = failed.append
+    shell.open(tmp_path / "nope.md")
+    assert failed and shell.backend.pages == []
+
+
+# -- command line and pages -------------------------------------------------- #
+
+
+def test_a_dash_file_name_reaches_the_viewer_as_one_argument() -> None:
+    args = zd.parse_args(["--theme", "nord", "--", "-weird name\n.md"])
+    assert args.file == Path("-weird name\n.md")
+    assert args.theme == "nord"
+
+
+def test_error_page_has_no_script_and_escapes() -> None:
+    page = zd.error_page("<script>alert(1)</script>\nsecond")
+    assert "<script>alert" not in page and "&lt;script&gt;" in page
+    assert "default-src 'none'" in page
+
+
+def test_canary_is_unprotected_on_purpose() -> None:
+    assert "Content-Security-Policy" not in zd.CANARY_HTML
+    assert "<script>" in zd.CANARY_HTML and "onerror" in zd.CANARY_HTML
+
+
+def test_shortcut_overview_names_the_platform_modifier() -> None:
+    assert "Ctrl+R" in zd.shortcut_overview(mac=False)
+    assert "Cmd+R" in zd.shortcut_overview(mac=True)
+
+
+# -- per-user settings location ---------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [
+        ("win32", Path("APPDATA-DIR") / "zeile" / "settings.json"),
+        (
+            "darwin",
+            Path.home() / "Library" / "Application Support" / "zeile" / "settings.json",
+        ),
+        ("linux", Path("XDG-DIR") / "zeile" / "settings.json"),
+    ],
+)
+def test_settings_live_in_each_platforms_user_config_dir(
+    monkeypatch: pytest.MonkeyPatch, platform: str, expected: Path
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setenv("APPDATA", "APPDATA-DIR")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "XDG-DIR")
+    assert preferences._default_settings_path() == expected
+
+
+def test_german_is_picked_up_where_no_locale_variable_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    import i18n
+
+    for name in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            a, 0, stdout='(\n    "de-DE",\n    "en-US"\n)\n'
+        ),
+    )
+    assert i18n.system_languages() == ["de_DE"]
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    assert i18n.system_languages() is None

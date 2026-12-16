@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -106,10 +107,17 @@ _WINDOW_MIN, _WINDOW_MAX = 200, 10000
 
 
 def _default_settings_path() -> Path:
-    # The XDG spec: an empty or relative value is invalid and must be ignored. An
-    # empty one used to mean "the current directory" and wrote settings there.
-    config_home = os.environ.get("XDG_CONFIG_HOME") or ""
-    base = Path(config_home) if Path(config_home).is_absolute() else Path.home() / ".config"
+    """The per-user settings file, in each platform's normal config directory."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        # The XDG spec: an empty or relative value is invalid and must be ignored.
+        config_home = os.environ.get("XDG_CONFIG_HOME") or ""
+        base = (
+            Path(config_home) if Path(config_home).is_absolute() else Path.home() / ".config"
+        )
     return base / "zeile" / "settings.json"
 
 

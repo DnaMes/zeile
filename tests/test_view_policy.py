@@ -95,7 +95,8 @@ def test_copy_links(doc: Path) -> None:
 def test_every_top_level_module_is_packaged(staging: str) -> None:
     """A module missing from a staging list is an ImportError in the installed app."""
     text = (REPO / staging).read_text(encoding="utf-8")
-    for module in sorted(p.name for p in REPO.glob("*.py")):
+    # zeile_desktop.py ships only in the Windows and macOS packages (packaging/desktop).
+    for module in sorted(p.name for p in REPO.glob("*.py") if p.name != "zeile_desktop.py"):
         assert re.search(rf"(?<![\w]){re.escape(module)}\b", text), (
             f"{module} not in {staging}"
         )
