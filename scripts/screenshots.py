@@ -30,7 +30,7 @@ THEMES = ("github-light", "github-dark", "catppuccin-mocha", "cyberpunk")
 SAMPLE = """\
 # zeile
 
-A small markdown viewer for Linux. It live-reloads on save.
+A small markdown viewer for Linux, Windows and macOS. It reloads on save.
 
 > [!TIP]
 > Press `Ctrl+T` for the outline, `Ctrl+F` to search, `F11` for fullscreen.
