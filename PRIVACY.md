@@ -1,6 +1,6 @@
 # Privacy Policy — zeile
 
-Last updated: 2026-10-27
+Last updated: 2026-12-16
 
 ## Summary
 
@@ -9,8 +9,8 @@ analytics, or tracking of any kind.
 
 ## What it is
 
-zeile is a desktop GTK4 application for Linux. It is not distributed through
-an app store. It runs locally, renders the markdown file you open, and exits.
+zeile is a desktop application for Linux (GTK4), Windows and macOS. It is not
+distributed through an app store. It runs locally, renders the markdown file you open, and exits.
 
 ## Data collection
 
@@ -72,6 +72,41 @@ a configuration file planted by someone else in a shared directory such as `/tmp
 persistent. zeile does not sandbox or network-isolate `mmdc` (it runs a headless
 Chromium): enable the flag only for documents you trust.
 
+## Windows and macOS
+
+The Windows and macOS builds show the page in the operating system's own web view instead of
+WebKitGTK: Microsoft's WebView2 (an Edge component) on Windows, WKWebView on macOS. zeile does
+not change the rules above, and tells the web view the following. What it cannot reach is stated
+plainly after the list.
+
+- **No script and no network for the document.** Document JavaScript is off through the web
+  view's own setting (WebView2 `IsScriptEnabled`, WKWebView `allowsContentJavaScript`), host
+  objects, web messages, developer tools, the context menu and browser shortcut keys are off, and
+  every navigation the app did not start itself is cancelled. The document carries a content
+  security policy of `default-src 'none'` and is loaded from a string, so no request leaves the
+  machine for the page. `--self-test` checks this against a local server that counts requests, and
+  CI runs it on every build.
+- **WebView2 on Windows:** the web view runs InPrivate with a temporary profile folder that is
+  deleted when the window closes; autofill and password saving are off; the SmartScreen
+  reputation lookup (`IsReputationCheckingRequired`) is switched off where the installed runtime
+  has that setting; and zeile passes Chromium switches that turn off background networking,
+  domain reliability reports, pings, crash-report upload (`breakpad`) and component updates for
+  this process.
+- **WKWebView on macOS:** the web view uses WebKit's data store for the app, which pywebview
+  clears when the app starts. Script is off and the page is a string, so the document cannot
+  write to it. This was not inspected on a physical Mac.
+- **What zeile does not control:** the WebView2 Runtime is a Microsoft component with its own
+  updater, and Windows' diagnostic-data setting applies to it as it does to Edge. If you need
+  zero contact with Microsoft, use the Linux build or leave the runtime without network access.
+  macOS may send app-launch checks (Gatekeeper, notarisation lookups) for any downloaded app.
+- **Settings file:** `%APPDATA%\zeile\settings.json` (Windows) or
+  `~/Library/Application Support/zeile/settings.json` (macOS), the same content as on Linux. The
+  portable Windows zip writes nothing next to the executable.
+- **The Windows installer** needs no administrator rights. It writes the program folder under
+  `%LOCALAPPDATA%\Programs` and a Start menu entry; if you tick the box it also adds an "Open with"
+  entry for `.md` and `.markdown` under your own user registry hive. It never becomes the default
+  handler by itself, and the uninstaller removes everything it wrote.
+
 ## Third parties
 
 zeile contains no third-party SDKs, advertising networks, or analytics
@@ -84,7 +119,7 @@ entirely on your machine.
 
 ## Permissions
 
-The native build requests no special permissions (the Flatpak build: see below). It reads the markdown file you open
+The native builds request no special permissions (the Flatpak build: see below). It reads the markdown file you open
 (and watches it for changes), and — only with `--enable-mermaid` — runs the
 `mmdc` subprocess you installed yourself. It writes nothing except a PDF you
 explicitly choose to export, to the location you choose, and the

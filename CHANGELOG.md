@@ -28,6 +28,22 @@ handler for `.md` files (#41).
 - The installer quotes paths correctly in the desktop entry and the launcher, so a space or
   special character in your home or checkout directory cannot break or hijack them.
 
+### Added
+
+- Windows and macOS builds (#21): `zeile_desktop.py` shows the same rendering in the system web
+  view (WebView2, WKWebView). Document script is switched off through the native handle and
+  verified with a canary page before any document is shown; if that fails the window shows an error
+  in English and German and renders nothing (fail closed). Menu with shortcuts, zoom, theme and
+  font choice, history, code-block copy, file watching by polling, local images inlined.
+- Packages built on native GitHub-hosted runners: `zeile-VERSION-windows-x64-portable.zip`,
+  `zeile-VERSION-windows-x64-setup.exe` (Inno Setup, per user, optional "Open with" entry, clean
+  uninstall), `zeile-VERSION-macos-arm64.dmg` and `.zip`, and the same for Intel Macs. They are
+  unsigned; the README explains the SmartScreen and Gatekeeper prompts. Release tags attach them and
+  list them in `SHA256SUMS`.
+- `--self-test`: opens the window, checks that a document `<script>`, an `onerror` handler and a
+  remote image produce no script and no network request, and exits. CI runs it on Windows and macOS
+  from source and against every built package.
+
 ### Fixed
 
 - A link to the open document itself (or `?query` variants of it), or a WebKit reload, no longer
@@ -59,6 +75,10 @@ handler for `.md` files (#41).
 
 ### Changed
 
+- Settings live in the platform's own per-user config directory (`%APPDATA%\zeile`,
+  `~/Library/Application Support/zeile`; Linux is unchanged), and the German translation now loads
+  on Windows and macOS, where no `LANG` is set.
+- `scripts/check_version.py` also checks `zeile_desktop.py`.
 - License policy (2026-11-30): apps are GPL-3.0-or-later; the copyright holder is unified to "André Semek (erdlabs)" in the LICENSE notice, README and file headers. The license is unchanged; the LICENSE file is the official GPL-3.0 text. Released versions keep the license they shipped under.
 - The window now reaches the web view only through `DocumentView` (`view.py`), with WebKitGTK as
   the Linux backend (`webkitgtk_view.py`), and the rule for what a clicked link may do lives in

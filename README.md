@@ -50,6 +50,43 @@ your package manager if one is missing. It writes:
 Then it sets itself as the default handler for `text/markdown`, so double-clicking
 a `.md` file in the file manager opens it. `./install.sh --uninstall` removes it again.
 
+### Windows and macOS
+
+Each release carries native builds for Windows and macOS. They use the system's own web view
+(WebView2 on Windows, WKWebView on macOS), so no browser engine is bundled. They are **unsigned**
+(no code-signing certificate, no Apple notarisation), so your system will warn you once.
+
+| Platform | File | Notes |
+| -------- | ---- | ----- |
+| Windows 10/11, x64 | `zeile-VERSION-windows-x64-setup.exe` | Per-user installer: no administrator rights, a Start menu entry, an optional "Open with" entry for `.md`/`.markdown`, a clean uninstaller. |
+| Windows 10/11, x64 | `zeile-VERSION-windows-x64-portable.zip` | Unzip anywhere and run `zeile.exe`; nothing is installed. Settings go to `%APPDATA%\zeile`, never into the folder. |
+| macOS 11+, Apple silicon | `zeile-VERSION-macos-arm64.dmg` / `.zip` | `zeile.app`; the zip is the same app for people who do not want a disk image. |
+| macOS 11+, Intel | `zeile-VERSION-macos-x86_64.dmg` / `.zip` | The same build, made natively on an Intel runner. |
+
+Check the download against `SHA256SUMS` on the release page.
+
+- **Windows SmartScreen** says "Windows protected your PC" because the file is new and unsigned:
+  choose "More info", then "Run anyway". A code-signing certificate would remove the warning;
+  zeile has none.
+- **macOS Gatekeeper** refuses an unsigned, un-notarised app from the internet: "zeile.app cannot be
+  opened". Either Control-click the app, choose Open, and confirm (macOS 15 and later: System
+  Settings, Privacy & Security, "Open Anyway"), or remove the download flag once:
+  `xattr -dr com.apple.quarantine /Applications/zeile.app`.
+- **Windows needs the Microsoft Edge WebView2 Runtime.** Windows 11 and current Windows 10 have it;
+  without it zeile says so (in your language) and exits. Get it from
+  <https://developer.microsoft.com/microsoft-edge/webview2/>.
+- Permissions, one sentence each: zeile reads the markdown file you open and watches it for
+  changes; it writes only its settings file (`%APPDATA%\zeile\settings.json` on Windows,
+  `~/Library/Application Support/zeile/settings.json` on macOS); the installer writes to your own
+  user registry hive only, and only if you tick the "Open with" box; there is no network access,
+  no administrator or root step and no entitlement beyond a normal app.
+- Not in the Windows/macOS shell yet: find-in-page, the outline popover, PDF export and the intro
+  animation (print goes through the system print dialog). A link to a local file other than a
+  markdown file or an image is never opened, and links open only if they are `http`, `https` or
+  `mailto`. Menu entries show no check mark for the active theme.
+
+`packaging/windows/README.md` and `packaging/macos/README.md` describe how the packages are built.
+
 ### Packages
 
 Each release also carries a `.deb` (Debian 13) and a `.rpm` (Fedora) built in CI. System
@@ -249,10 +286,30 @@ API, not assumed:
   block's text on the GTK clipboard. A document forging its own
   `zeile-copy:` link can at worst copy a block of its own content.
 
+### Windows and macOS shell
+
+`zeile_desktop.py` keeps every layer above and adds its own, because there the page script switch
+sits behind the operating system's web view:
+
+- **Script is switched off through the native handle** (WebView2 `IsScriptEnabled = False`, host
+  objects, web messages, dev tools, default context menu and browser accelerator keys off;
+  WKWebView `allowsContentJavaScript = False` for every navigation) **before the first document is
+  shown, and read back.** A canary page with a `<script>` and an `onerror` handler must not run.
+  If any step fails the window shows an error in English and in your language and renders nothing
+  else (fail closed).
+- **Every navigation the shell did not start itself is cancelled** and routed through
+  `view.decide()`; only `http`, `https` and `mailto` links reach the system browser, a `file:` or
+  Windows-path link never does. Local images are inlined as `data:` URIs by Python, so the web view
+  gets no file access.
+- **CI checks the invariant on real machines.** `python zeile_desktop.py --self-test` opens the
+  window on the Windows and macOS runners, loads a document with a `<script>` and a remote
+  `<img>` against a loopback server that counts requests, and fails unless no script ran and the
+  server saw nothing; the same flag is the smoke step of every package.
+
 ## Internationalization
 
 The UI is available in English and German, following your system locale
-(`LANGUAGE`/`LANG`). Translations live in `po/de.po`; `install.sh` compiles
+(`LANGUAGE`/`LANG`; on Windows and macOS the system UI language). Translations live in `po/de.po`; `install.sh` compiles
 them to `locale/<lang>/LC_MESSAGES/zeile.mo` if `gettext` is available.
 
 ## Files
@@ -294,21 +351,25 @@ a checksumed Linux source archive to the GitHub Release.
 - `.github/workflows/release.yml` — validates SemVer/tag consistency, runs the
   full test/lint/package checks, and publishes `zeile-VERSION.tar.gz` plus
   `SHA256SUMS` for every `vX.Y.Z` tag.
-- `scripts/check_version.py` — checks the version copies in `pyproject.toml`,
-  `zeile.py` and `packaging/PKGBUILD`; the release workflow refuses drift.
+- `.github/workflows/build-desktop.yml` — builds the Windows (PyInstaller, portable zip, Inno Setup
+  installer) and macOS (PyInstaller `.app`, dmg, zip) packages on native `windows-latest` and
+  macOS runners, runs the shell tests and the real-window `--self-test` first and smoke-tests the
+  built binaries last; `release.yml` calls it on a tag and lists the artefacts in `SHA256SUMS`.
+- `scripts/check_version.py` — checks the version copies in `pyproject.toml`, `zeile.py`,
+  `zeile_desktop.py` and `packaging/PKGBUILD`; the release workflow refuses drift.
 
 ## Platform support
 
-- **Linux:** supported. The source release, `install.sh` and Arch `PKGBUILD`
-  use the system GTK4/WebKitGTK 6.0 stack.
-- **Windows/macOS:** no native binaries are published yet. WebKitGTK is
-  Linux-only, so a port needs a second web view backend (planned: pywebview on
-  WebView2 and WKWebView). The groundwork is in: the markdown pipeline, the
-  settings and the link policy import no GUI toolkit and run in CI on Windows
-  and macOS, and the window talks to the page only through `DocumentView`
-  (`view.py`), with WebKitGTK as the Linux backend. The second backend, the
-  window shell and the build workflows are not written yet (issue #21). The
-  release pipeline intentionally publishes no fake cross-platform artifacts.
+- **Linux:** supported. The source release, `install.sh`, the deb/rpm packages, the Flatpak and the
+  Arch `PKGBUILD` use the system GTK4/WebKitGTK 6.0 stack (`zeile.py`).
+- **Windows 10/11 (x64) and macOS 11+ (Apple silicon, Intel):** native builds on WebView2 and
+  WKWebView (`zeile_desktop.py`, [Windows and macOS](#windows-and-macos)). Built and smoke-tested
+  on GitHub-hosted runners; unsigned. Not yet checked by hand on a physical Windows 10 or Mac
+  (opening a file by double-click in Finder, the keyboard shortcuts and the system print dialog
+  are the parts only a person can confirm). A universal2 build, code signing and notarisation are
+  not done.
+- All three share one core (`documents.py`, `preferences.py`, `view.py`, `i18n.py`), which imports
+  no GUI toolkit and is tested on all three operating systems in CI.
 
 ## Contributing
 

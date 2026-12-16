@@ -130,11 +130,11 @@ Run: `pytest tests/test_core_isolation.py -v` — Expected: FAIL, `FileNotFoundE
 - Consumes: `documents`, `preferences`, `launch`, `view.decide`.
 - Produces: `zeile_desktop.main(argv: list[str]) -> int`; an entry point that the PyInstaller spec and the installers call instead of `zeile.py`.
 
-- [ ] **Step 1: Write the failing test** — `tests/test_desktop_shell.py` asserts `zeile_desktop.build_html(path)` returns the same bytes as `documents.render` for the same input, and that `zeile_desktop.menu_items()` is identical on both platforms (one menu definition, two renderings).
-- [ ] **Step 2: Implement the shell** with pywebview: `webview.create_window(..., html=…)`, native menu, keyboard shortcuts (open, reload, find, zoom, theme, print), file watcher via `watchdog`-free polling on a `threading.Timer` (Windows/macOS watcher semantics differ; polling a `st_mtime_ns` is the boring, correct answer for one file).
-- [ ] **Step 3: Harden the platform webview** — Windows: `CoreWebView2Settings.IsScriptEnabled = False`, `AreHostObjectsAllowed = False`, `IsWebMessageEnabled = False`, `AreDefaultContextMenusEnabled = False`; macOS: `WKWebpagePreferences.allowsContentJavaScript = False`. Set them through `window.native` and fail closed: if the attribute is missing, refuse to render the document and show the error in German and English.
-- [ ] **Step 4: Verify the invariant on real machines** — a CI test renders a document containing `<script>window.__pwned=1</script>` and a `<img src="http://127.0.0.1:9/x.png">`, then asserts no script ran and no request was made (local test server counts hits).
-- [ ] **Step 5: Commit** — `feat: a Windows and macOS shell that drives the system webview`.
+- [x] **Step 1: Write the failing test** — `tests/test_desktop_shell.py` asserts `zeile_desktop.build_html(path)` returns the same bytes as `documents.render` for the same input, and that `zeile_desktop.menu_items()` is identical on both platforms (one menu definition, two renderings).
+- [x] **Step 2: Implement the shell** with pywebview: `webview.create_window(..., html=…)`, native menu, keyboard shortcuts (open, reload, find, zoom, theme, print), file watcher via `watchdog`-free polling on a `threading.Timer` (Windows/macOS watcher semantics differ; polling a `st_mtime_ns` is the boring, correct answer for one file). *Done, with one cut: no find-in-page, outline or PDF export in the desktop shell (print opens the system dialog).*
+- [x] **Step 3: Harden the platform webview** — Windows: `CoreWebView2Settings.IsScriptEnabled = False`, `AreHostObjectsAllowed = False`, `IsWebMessageEnabled = False`, `AreDefaultContextMenusEnabled = False`; macOS: `WKWebpagePreferences.allowsContentJavaScript = False`. Set them through `window.native` and fail closed: if the attribute is missing, refuse to render the document and show the error in German and English.
+- [x] **Step 4: Verify the invariant on real machines** — a CI test renders a document containing `<script>window.__pwned=1</script>` and a `<img src="http://127.0.0.1:9/x.png">`, then asserts no script ran and no request was made (local test server counts hits). *Done in `tests/test_desktop_integration.py`/`--self-test`; on Windows the engine still issued a request after a cancelled `NavigationStarting`, so an engine-level `WebResourceRequested` 403 filter was added.*
+- [x] **Step 5: Commit** — `feat: a Windows and macOS shell that drives the system webview`.
 
 ### Task 5: Packages on native runners
 
@@ -146,11 +146,11 @@ Run: `pytest tests/test_core_isolation.py -v` — Expected: FAIL, `FileNotFoundE
 - Consumes: Task 4's entry point.
 - Produces: `zeile-<version>-windows-x64.zip` and `zeile-<version>-macos-arm64.dmg`, built on `windows-latest` and `macos-latest`, attached to the release by the existing `packages` flow.
 
-- [ ] **Step 1: Windows job** — PyInstaller one-dir build, zip artefact. Document the two honest consequences of shipping unsigned: SmartScreen warns until the binary has reputation, and a code-signing certificate is optional, not required.
-- [ ] **Step 2: macOS job** — PyInstaller `.app`, DMG via `hdiutil`, arm64 and universal2 as separate artefacts. Document notarisation: needs the Apple Developer Program (99 USD/yr); without it Gatekeeper requires `xattr -d com.apple.quarantine`.
-- [ ] **Step 3: Wire it into the release** — the release workflow downloads both artefacts and uploads them with `SHA256SUMS`, exactly like the deb/rpm job does today.
-- [ ] **Step 4: Update the docs** — README "Platform support", `PRIVACY.md` (WebView2 and WKWebView have their own storage and telemetry defaults; state which are disabled), CHANGELOG.
-- [ ] **Step 5: Commit** — `feat: build Windows and macOS packages on native runners`.
+- [x] **Step 1: Windows job** — PyInstaller one-dir build, zip artefact. Document the two honest consequences of shipping unsigned: SmartScreen warns until the binary has reputation, and a code-signing certificate is optional, not required. *Done: PyInstaller one-dir, portable zip plus an Inno Setup per-user installer.*
+- [x] **Step 2: macOS job** — PyInstaller `.app`, DMG via `hdiutil`, arm64 and universal2 as separate artefacts. Document notarisation: needs the Apple Developer Program (99 USD/yr); without it Gatekeeper requires `xattr -d com.apple.quarantine`. *Done natively: arm64 on macos-latest and a separate x86_64 build on macos-15-intel instead of universal2; dmg and zip, ad-hoc signed only.*
+- [x] **Step 3: Wire it into the release** — the release workflow downloads both artefacts and uploads them with `SHA256SUMS`, exactly like the deb/rpm job does today.
+- [x] **Step 4: Update the docs** — README "Platform support", `PRIVACY.md` (WebView2 and WKWebView have their own storage and telemetry defaults; state which are disabled), CHANGELOG.
+- [x] **Step 5: Commit** — `feat: build Windows and macOS packages on native runners`.
 
 ### Task 6: Linux breadth
 
