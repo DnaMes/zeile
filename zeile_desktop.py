@@ -955,12 +955,32 @@ def _mac_navigation_delegate_class() -> Any:
 _MAC_DELEGATES: list[Any] = []
 
 
+# WKContentRuleList: WebKit blocks every http(s), ws(s) and ftp load itself, whatever
+# the page, its CSP or a failed sanitizer says. data: and about: are not matched.
+_MAC_BLOCK_RULES = json.dumps(
+    [{"trigger": {"url-filter": "^(https?|wss?|ftp)://"}, "action": {"type": "block"}}]
+)
+
+
 def harden_macos(window: Any, guard: NavigationGuard) -> list[str]:
+    import WebKit  # type: ignore[import-not-found]
     from PyObjCTools import AppHelper  # type: ignore[import-not-found]
     from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
 
     done = threading.Event()
     outcome: dict[str, Any] = {}
+
+    def install_rules(rule_list: Any, error: Any) -> None:
+        try:
+            _check(error is None and rule_list is not None, f"content rules: {error}")
+            instance = BrowserView.instances[window.uid]
+            instance.webview.configuration().userContentController().addContentRuleList_(
+                rule_list
+            )
+        except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
+            outcome["error"] = exc
+        finally:
+            done.set()
 
     def apply() -> None:
         try:
@@ -975,16 +995,18 @@ def harden_macos(window: Any, guard: NavigationGuard) -> list[str]:
                 "could not install the navigation delegate",
             )
             outcome["accelerators"] = _apply_mac_accelerators()
+            WebKit.WKContentRuleListStore.defaultStore().compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler_(  # noqa: E501
+                "zeile-block-network", _MAC_BLOCK_RULES, install_rules
+            )
         except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
             outcome["error"] = exc
-        finally:
             done.set()
 
     AppHelper.callAfter(apply)
     _check(done.wait(20), "timed out installing the WKWebView policy")
     if "error" in outcome:
         raise HardeningError(f"WKWebView hardening failed: {outcome['error']}")
-    return [f"accelerators={outcome['accelerators']}"]
+    return [f"accelerators={outcome['accelerators']}", "content rule list installed"]
 
 
 def _apply_mac_accelerators() -> int:

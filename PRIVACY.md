@@ -94,7 +94,10 @@ plainly after the list.
   this process.
 - **WKWebView on macOS:** the web view uses WebKit's data store for the app, which pywebview
   clears when the app starts. Script is off and the page is a string, so the document cannot
-  write to it. This was not inspected on a physical Mac.
+  write to it. zeile also gives WebKit a content rule list that blocks every http, https, ws, wss
+  and ftp load, even if the page's own policy were bypassed; WebKit keeps that compiled rule (a
+  few lines, no document content) in the app's WebKit folder. The data store was not inspected on
+  a physical Mac.
 - **What zeile does not control:** the WebView2 Runtime is a Microsoft component with its own
   updater, and Windows' diagnostic-data setting applies to it as it does to Edge. If you need
   zero contact with Microsoft, use the Linux build or leave the runtime without network access.

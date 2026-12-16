@@ -106,17 +106,22 @@ def test_every_top_level_module_is_packaged(staging: str) -> None:
 
 _UNC_URIS = [
     "file:////host/share/x.md",
-    "file://///host/share/x.md",
     "file:///%5C%5Chost%5Cshare%5Cx.md",
-    "file:///%2F%2Fhost%2Fshare%2Fx.png",
     "file:///%255C%255Chost%255Cshare%255Cx.md",  # decoded twice by url2pathname
     "file:////%5Chost/x.md",
     "file:///%00.md",
 ]
+# Whether these become a UNC path depends on the Python version's url2pathname (newer
+# ones read them as a rooted path on the current drive, which is local): either way
+# nothing that looks like a network path may reach resolve().
+_MAYBE_UNC_URIS = [
+    "file://///host/share/x.md",
+    "file:///%2F%2Fhost%2Fshare%2Fx.png",
+]
 
 
 def _nt_url2pathname(path: str) -> str:
-    """What nturl2path does for a path without a drive letter, for non-Windows runs."""
+    """An older nturl2path for a path without drive letter (non-Windows runs)."""
     from urllib.parse import unquote
 
     if path[:4] == "////":
@@ -124,10 +129,9 @@ def _nt_url2pathname(path: str) -> str:
     return unquote("\\".join(path.split("/")))
 
 
-@pytest.mark.parametrize("uri", _UNC_URIS)
-def test_a_unc_path_in_a_file_uri_is_ignored_before_any_filesystem_access(
+def _decide_spying_on_resolve(
     uri: str, doc: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Action, list[str]]:
     import sys
 
     import view
@@ -142,6 +146,26 @@ def test_a_unc_path_in_a_file_uri_is_ignored_before_any_filesystem_access(
         return original(self, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(Path, "resolve", spy)
-    decision = decide(uri, doc)
-    assert decision.action is Action.IGNORE
-    assert not [r for r in resolved if "host" in r or "\\\\" in r or "\x00" in r], resolved
+    return decide(uri, doc).action, resolved
+
+
+def _network_looking(paths: list[str]) -> list[str]:
+    return [p for p in paths if p.startswith(("\\\\", "//")) or "\x00" in p]
+
+
+@pytest.mark.parametrize("uri", _UNC_URIS)
+def test_a_unc_path_in_a_file_uri_is_ignored_before_any_filesystem_access(
+    uri: str, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    action, resolved = _decide_spying_on_resolve(uri, doc, monkeypatch)
+    assert action is Action.IGNORE
+    assert not _network_looking(resolved), resolved
+
+
+@pytest.mark.parametrize("uri", _MAYBE_UNC_URIS)
+def test_no_file_uri_makes_resolve_see_a_network_path(
+    uri: str, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    action, resolved = _decide_spying_on_resolve(uri, doc, monkeypatch)
+    assert action in (Action.IGNORE, Action.CONFIRM_OPEN)
+    assert not _network_looking(resolved), resolved
