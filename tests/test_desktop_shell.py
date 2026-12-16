@@ -532,6 +532,24 @@ def test_apple_languages_are_read_as_a_plist_not_by_quote_hunting() -> None:
     assert i18n._apple_languages(b"<plist><dict/></plist>") is None
 
 
+def test_the_language_list_stops_at_english() -> None:
+    """English has no catalogue: with German ranked below it, gettext would pick German."""
+    import gettext
+
+    import i18n
+
+    assert i18n._apple_languages(_apple_plist("en-GB", "de-DE")) == ["en_GB"]
+    assert i18n._apple_languages(_apple_plist("fr-FR", "EN", "de")) == ["fr_FR", "EN"]
+    assert i18n._apple_languages(_apple_plist("de-DE", "en-US")) == ["de_DE", "en_US"]
+    picked = gettext.translation(
+        "zeile",
+        localedir=str(Path(i18n.__file__).parent / "locale"),
+        languages=i18n._apple_languages(_apple_plist("en-GB", "de-DE")),
+        fallback=True,
+    )
+    assert picked.gettext("Close") == "Close"
+
+
 def test_a_broken_defaults_export_means_no_language_not_a_crash(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

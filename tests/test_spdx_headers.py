@@ -18,16 +18,19 @@ LINES = (
 
 def _sources() -> list[Path]:
     try:
-        out = subprocess.run(
-            ["git", "ls-files", "*.py", "*.sh"],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.split()
+        out = (
+            subprocess.run(
+                ["git", "ls-files", "-z", "*.py", "*.sh"],
+                cwd=REPO,
+                capture_output=True,
+                check=True,
+            )
+            .stdout.decode("utf-8")
+            .split("\0")
+        )
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
-    return [REPO / name for name in out]
+    return [REPO / name for name in out if name]
 
 
 def test_every_tracked_script_and_module_has_the_two_header_lines() -> None:

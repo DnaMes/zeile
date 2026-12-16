@@ -25,7 +25,14 @@ def _apple_languages(exported: bytes) -> list[str] | None:
     if not isinstance(languages, list):
         return None
     names = [x.strip().replace("-", "_") for x in languages if isinstance(x, str)]
-    return [n for n in names if n] or None
+    names = [n for n in names if n]
+    # English has no catalogue (the source strings are English): gettext would skip it
+    # and pick a later language, so a user who ranks English above German would get
+    # German. The list ends at the first English entry.
+    for i, name in enumerate(names):
+        if name.split("_")[0].lower() == "en":
+            return names[: i + 1]
+    return names or None
 
 
 def system_languages() -> list[str] | None:
