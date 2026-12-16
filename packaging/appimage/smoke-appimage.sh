@@ -15,12 +15,15 @@ SMOKE_RENDER="$(dirname "$(readlink -f "$0")")/../smoke_render.py"
 readonly SMOKE_RENDER
 test -f "$SMOKE_RENDER"
 
+# A font is installed on purpose: GTK on a host with no font at all computes zero-sized text
+# (GtkImage baselines of -2147483648) and aborts in about half of the starts ("Unable to create
+# shared memory pool"). Every desktop has one; the container does not.
 if command -v dnf >/dev/null 2>&1; then
-    dnf install -y -q cage xorg-x11-server-Xwayland util-linux ${SMOKE_STRACE:+strace} >/dev/null
+    dnf install -y -q cage xorg-x11-server-Xwayland util-linux dejavu-sans-fonts ${SMOKE_STRACE:+strace} >/dev/null
 elif command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends cage ${SMOKE_STRACE:+strace} >/dev/null
+    apt-get install -y -qq --no-install-recommends cage fonts-dejavu-core ${SMOKE_STRACE:+strace} >/dev/null
 else
     printf 'unsupported distro\n' >&2
     exit 2
@@ -105,7 +108,7 @@ as_user env ZEILE_APP_DIR="$APPDIR/share/zeile" "${TRACE[@]}" timeout 90 cage -d
 kill "$watcher" 2>/dev/null || true
 if [[ "$status" -ne 0 ]] || ! grep -q 'render OK' "$HOME/render.log"; then
     cat "$HOME/render.log" >&2
-    [[ ! -s "$HOME/trace.log" ]] || grep -B1 -E '^[0-9]+ +--- SIG' "$HOME/trace.log" | tail -30 >&2
+    [[ ! -s "$HOME/trace.log" ]] || { grep -B1 -E '^[0-9]+ +--- SIG' "$HOME/trace.log" || true; } | tail -30 >&2
     printf 'smoke FAILED: render check (exit %s)\n' "$status" >&2
     exit 1
 fi

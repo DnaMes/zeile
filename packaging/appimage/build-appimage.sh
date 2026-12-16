@@ -82,8 +82,10 @@ export ICON=/usr/share/icons/hicolor/512x512/apps/zeile.png
 export MAIN_BIN=zeile DEPLOY_PYTHON=1 DEPLOY_GTK=1
 # No tracing run (it needs a display); the modules zeile loads are passed explicitly instead.
 export STRACE_MODE=0
-# GPU drivers come from the host; WebKit falls back to software rendering without them.
-export USE_HOST_DRIVERS=1
+# Software rendering only: GTK draws with cairo and no Mesa driver is deployed or loaded from the
+# host. A markdown viewer needs no GPU, and loading the host's Mesa (zink, llvmpipe) through the
+# bundled glibc crashed the window intermittently on Ubuntu 24.04.
+export ALWAYS_SOFTWARE=1 USE_HOST_DRIVERS=1
 "$WORK/quick-sharun" \
     /usr/bin/zeile \
     "$LIBDIR"/libgtk-4.so* \
@@ -110,6 +112,9 @@ for entry in "$APPDIR"/lib/*; do
     ln -s "../$name" "$ARCHLIB/$name"
 done
 test -x "$ARCHLIB/webkitgtk-6.0/WebKitWebProcess"
+
+# WebKit draws on the CPU too, so its web process never initialises EGL.
+printf '%s\n' 'WEBKIT_DISABLE_DMABUF_RENDERER=1' 'WEBKIT_DISABLE_COMPOSITING_MODE=1' >> "$APPDIR/.env"
 
 # Not needed: a second browser shell inside the bundle.
 rm -f "$APPDIR/bin/MiniBrowser" "$ARCHLIB/webkitgtk-6.0/MiniBrowser"

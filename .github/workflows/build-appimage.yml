@@ -88,7 +88,6 @@ jobs:
       - name: Run it in a clean container
         env:
           IMAGE: ${{ matrix.image }}
-          SMOKE_STRACE: "1"
         run: |
           chmod +x dist/zeile-*-x86_64.AppImage
           appimage="$(echo dist/zeile-*-x86_64.AppImage)"
@@ -96,6 +95,5 @@ jobs:
             --security-opt seccomp=unconfined \
             --security-opt apparmor=unconfined \
             --security-opt systempaths=unconfined \
-            -e SMOKE_STRACE \
             -v "$PWD:/src:ro" "$IMAGE" \
             "/src/packaging/appimage/smoke-appimage.sh" "/src/$appimage"
