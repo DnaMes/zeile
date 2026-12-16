@@ -121,7 +121,7 @@ one `Alt+Left` away.
   and out (about 3 s), then the zeile logo fades in and out (about 1.4 s) as a
   skippable overlay while the document window opens underneath. Both play once
   per install (`intro_seen` in `settings.json`); later starts go straight to
-  the document (BRAND.md §7). Any key or click skips the whole sequence; with
+  the document. Any key or click skips the whole sequence; with
   GTK animations off the frames show without fades.
   The version number appears only in the About dialog (header-bar help button).
   No sound, no network.

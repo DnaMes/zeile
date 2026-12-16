@@ -26,7 +26,7 @@ class LaunchPhase:
         return self.fade_in + self.hold + self.fade_out
 
 
-# docs/SPLASH.md + BRAND.md §7: the erdlabs mark and product logo play once
+# Start sequence: the erdlabs mark and product logo play once
 # per install (~2.8 s + 1.4 s); later native starts show nothing.
 _INTRO_PHASE = LaunchPhase("logo_erdlabs.png", 800, 1200, 800)
 _LOGO_PHASE = LaunchPhase("zeile.png", 400, 600, 400)

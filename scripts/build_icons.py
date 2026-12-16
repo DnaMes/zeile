@@ -23,7 +23,7 @@ GtkIconTheme only searches the directories listed in the theme's
 ``index.theme``, which lists ``<size>x<size>`` names -- a bare ``48/apps``
 directory is silently ignored.
 
-Sizes below 48 px carry the caret motif only: BRAND.md section 5 sets 48 px
+Sizes below 48 px carry the caret motif only: the brand rules set 48 px
 as the minimum size for the mark on its own ("below that it turns to mush"),
 so the small sizes drop the mark instead of shipping a smudge.
 

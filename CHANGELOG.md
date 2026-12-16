@@ -9,7 +9,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The README screenshots no longer print the "No advertising, no tracking" slogan (BRAND.md section 2).
+- The README screenshots no longer print the "No advertising, no tracking" slogan.
 - The deb, rpm, Arch and Flatpak packages did not install `documents.py`, `preferences.py`,
   `launch.py` or `i18n.py`, so the installed app could not start. A test now checks that every
   top-level module is in the staging lists.
@@ -22,7 +22,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- License policy (ops council 2026-11-30, Q4): apps are GPL-3.0-or-later; the copyright holder is unified to "André Semek (erdlabs)" in the LICENSE notice, README and file headers. The license is unchanged; the LICENSE file is the official GPL-3.0 text. Released versions keep the license they shipped under.
+- License policy (2026-11-30): apps are GPL-3.0-or-later; the copyright holder is unified to "André Semek (erdlabs)" in the LICENSE notice, README and file headers. The license is unchanged; the LICENSE file is the official GPL-3.0 text. Released versions keep the license they shipped under.
 - The window now reaches the web view only through `DocumentView` (`view.py`), with WebKitGTK as
   the Linux backend (`webkitgtk_view.py`), and the rule for what a clicked link may do lives in
   one tested function, `view.decide()`. Behaviour on Linux is unchanged; this is the groundwork
@@ -104,7 +104,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Start sequence: the first time zeile starts after install, the erdlabs mark fades in and out (about 3 seconds), then the zeile logo fades in and out (about 1.4 seconds) as a skippable overlay while the viewer opens behind it; later starts show no title card (BRAND.md §7). Press any key or click to skip all of it; with GTK animations turned off the frames show without fades. Screen readers get “Start sequence” and “Press any key or click to skip”. The version number is shown only in the About dialog.
+- Start sequence: the first time zeile starts after install, the erdlabs mark fades in and out (about 3 seconds), then the zeile logo fades in and out (about 1.4 seconds) as a skippable overlay while the viewer opens behind it; later starts show no title card. Press any key or click to skip all of it; with GTK animations turned off the frames show without fades. Screen readers get “Start sequence” and “Press any key or click to skip”. The version number is shown only in the About dialog.
 - Cyberpunk theme: vivid neon-accented dark theme featuring cyan, magenta, and electric
   green accents against a deep dark navy background.
 - Enhanced heading color hierarchy & section separation: headings `h1`–`h6` now use
