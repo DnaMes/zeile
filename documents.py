@@ -106,7 +106,7 @@ def _visible_text(text: str) -> str:
     # Every span is length-bounded: an unbounded `[^\]]+` retried from each of
     # 50,000 stray "[" is quadratic, and `re` holds the GIL for the whole call, so
     # even a worker thread would freeze the window (#40).
-    clean = re.sub(r"^\s*\[[^\]]{1,200}\]:\s*\S+.*$", "", clean, flags=re.MULTILINE)
+    clean = re.sub(r"^[ \t]*\[[^\]]{1,200}\]:[ \t]*\S+.*$", "", clean, flags=re.MULTILINE)
     clean = re.sub(r"!\[([^\]]{0,200})\]\([^)]{1,1000}\)", "", clean)
     clean = re.sub(r"!\[([^\]]{0,200})\]\[[^\]]{0,200}\]", "", clean)
     clean = re.sub(r"\[([^\]]{1,200})\]\([^)]{1,1000}\)", r"\1", clean)
@@ -375,7 +375,7 @@ class RenderedDocument(NamedTuple):
 
 
 def _error_body(heading: str, detail: str) -> str:
-    return f"<h1>{heading}</h1><pre>{html.escape(detail)}</pre>"
+    return f"<h1>{html.escape(heading)}</h1><pre>{html.escape(detail)}</pre>"
 
 
 def render_document(
@@ -464,6 +464,11 @@ class LatestRenderer:
         self.generation = 0
         self.busy = False
         self._pending: tuple[int, object] | None = None
+
+    def invalidate(self) -> None:
+        """Drop whatever is running or queued: its result will not be delivered."""
+        self.generation += 1
+        self._pending = None
 
     def submit(self, request) -> None:
         """Call on the UI thread only."""

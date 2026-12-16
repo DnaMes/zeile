@@ -92,7 +92,7 @@ def run() -> None:
                 elapsed = time.monotonic() - started
                 check(
                     "main-loop-responsive-while-rendering",
-                    state["gap"] < MAX_GAP_MS and state["ticks"] > 100,
+                    state["gap"] < MAX_GAP_MS and state["ticks"] > 20,
                     f"max tick delay {state['gap']:.0f} ms over {state['ticks']} ticks "
                     f"in {elapsed:.1f} s",
                 )

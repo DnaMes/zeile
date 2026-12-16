@@ -241,7 +241,10 @@ def test_reload_restores_the_offset_only_when_asked(
         ),
         _sync_theme_with_gtk=lambda: None,
         toc_popover=SimpleNamespace(get_visible=lambda: False),
-        _renderer=SimpleNamespace(submit=submitted.append),
+        _renderer=SimpleNamespace(submit=submitted.append, invalidate=lambda: None),
+        _reload_token=0,
+        _hint_source=None,
+        _cancel_rendering_hint_timer=lambda: None,
         _show_rendering_hint=lambda: False,
         _rendering_hint=SimpleNamespace(set_visible=lambda _v: None),
     )

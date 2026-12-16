@@ -117,3 +117,23 @@ def test_statistics_stay_fast_on_a_bracket_flood():
     start = time.monotonic()
     documents.compute_document_stats("[a" * 50000 + "<" * 50000)
     assert time.monotonic() - start < 2
+
+
+def test_statistics_stay_fast_on_a_run_of_blank_lines():
+    import time
+
+    start = time.monotonic()
+    documents.compute_document_stats("\n" * 300000 + "   \n" * 100000)
+    assert time.monotonic() - start < 2
+
+
+def test_invalidate_drops_the_running_and_the_queued_render():
+    gates = {"a": threading.Event(), "b": threading.Event()}
+    started: list[str] = []
+    renderer, ui, delivered = _renderer(gates, started)
+    renderer.submit("a")
+    renderer.submit("b")  # queued behind "a"
+    renderer.invalidate()  # e.g. the user navigated to another document
+    gates["a"].set()
+    ui.run_next()
+    assert delivered == [] and started == ["a"] and not renderer.busy

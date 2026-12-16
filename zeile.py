@@ -384,6 +384,8 @@ class Viewer(Gtk.ApplicationWindow):
         self._doc_text = ""
         self._doc_stats: DocumentStats | None = None  # computed when the outline asks
         self._stats_requested = False
+        self._reload_token = 0
+        self._hint_source: int | None = None
         # Rendering and statistics run on worker threads; only the newest result
         # reaches the UI (see documents.LatestRenderer).
         self._renderer = LatestRenderer(
@@ -655,6 +657,7 @@ class Viewer(Gtk.ApplicationWindow):
         save_settings(current, path=self.settings_path)
 
     def _on_close_request(self, *_args) -> bool:
+        self._cancel_rendering_hint_timer()
         self._save_window_state()
         return False  # keep closing
 
@@ -1339,8 +1342,15 @@ class Viewer(Gtk.ApplicationWindow):
         the time the restore runs -- and reading it asynchronously means
         the actual load_html must wait for that callback, not race it.
         """
+        # A render of the previous document (or an earlier reload still waiting for
+        # the scroll offset) must not reach the view once this reload has begun.
+        self._renderer.invalidate()
+        self._reload_token += 1
+        token = self._reload_token
 
         def _got_scroll(scroll_y: int) -> None:
+            if token != self._reload_token:
+                return  # superseded by a newer reload
             # Re-read the desktop dark preference on every render: for the
             # "Auto" theme it decides the Mermaid palette, and the system
             # preference can flip mid-session. Explicit themes override it
@@ -1362,18 +1372,26 @@ class Viewer(Gtk.ApplicationWindow):
                     ),
                 }
             )
-            GLib.timeout_add(250, self._show_rendering_hint)
+            self._cancel_rendering_hint_timer()
+            self._hint_source = GLib.timeout_add(250, self._show_rendering_hint)
 
         self.view.get_scroll_y(_got_scroll)
         return True
 
+    def _cancel_rendering_hint_timer(self) -> None:
+        if self._hint_source is not None:
+            GLib.source_remove(self._hint_source)
+            self._hint_source = None
+
     def _show_rendering_hint(self) -> bool:
+        self._hint_source = None
         if self._renderer.busy:
             self._rendering_hint.set_visible(True)
         return GLib.SOURCE_REMOVE
 
     def _apply_render(self, request: dict, result) -> None:
         """Runs on the main loop with the newest finished render."""
+        self._cancel_rendering_hint_timer()
         self._rendering_hint.set_visible(False)
         self._scroll_to_restore = request["scroll"]
         self._doc_text = result.text
