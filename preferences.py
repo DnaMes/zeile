@@ -289,7 +289,12 @@ def save_settings(settings: dict[str, str], *, path: Path | None = None) -> None
             dir=settings_path.parent, prefix=".settings-", suffix=".tmp"
         )
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            try:
+                fh = os.fdopen(fd, "w", encoding="utf-8")
+            except BaseException:
+                os.close(fd)  # fdopen did not take ownership of it
+                raise
+            with fh:
                 fh.write(json.dumps(payload, indent=2))
             os.replace(tmp_name, settings_path)
         except BaseException:

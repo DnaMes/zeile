@@ -118,3 +118,22 @@ def test_a_flag_equal_to_the_saved_value_does_not_rewrite_it(
 ) -> None:
     save_settings({"theme": "nord"}, path=tmp_path / "zeile" / "settings.json")
     assert _run_main(monkeypatch, tmp_path, ["--theme", "nord"]) == []
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc/self/fd")
+def test_a_failing_fdopen_does_not_leak_the_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def count() -> int:
+        return len(list(Path("/proc/self/fd").iterdir()))
+
+    def refuse(*_a: object, **_k: object):
+        raise OSError("fdopen failed")
+
+    path = tmp_path / "settings.json"
+    before = count()
+    monkeypatch.setattr(preferences.os, "fdopen", refuse)
+    for _ in range(5):
+        save_settings({"theme": "nord"}, path=path)
+    assert count() == before
+    assert list(tmp_path.iterdir()) == []  # no temp file left either
