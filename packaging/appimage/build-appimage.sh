@@ -13,6 +13,9 @@
 # (all MIT) and verifies each against a sha256 compiled into the pinned script.
 # It rewrites the hard-coded /usr paths inside libwebkitgtk, bwrap and python so the
 # helpers are found inside the AppDir (WEBKIT_EXEC_PATH no longer exists since 2.52).
+# Two parts of quick-sharun are replaced here: its bwrap wrapper (it drops WebKit's seccomp
+# filter) by packaging/appimage/bwrap-wrapper.sh, and its AppRun.sh (it runs a bundled program
+# named by the first argument) by one that always starts zeile.
 set -euo pipefail
 
 # Bumping the pin is a deliberate act: re-run the smoke test on two distributions first.
@@ -115,6 +118,17 @@ test -x "$ARCHLIB/webkitgtk-6.0/WebKitWebProcess"
 
 # WebKit draws on the CPU too, so its web process never initialises EGL.
 printf '%s\n' 'WEBKIT_DISABLE_DMABUF_RENDERER=1' 'WEBKIT_DISABLE_COMPOSITING_MODE=1' >> "$APPDIR/.env"
+
+# quick-sharun's bwrap wrapper strips WebKit's --seccomp filter. Keep the real bubblewrap as
+# bwrap-real (a sharun launcher) behind our own wrapper, which leaves the filter alone.
+mv "$APPDIR/shared/bin/bwrap" "$APPDIR/shared/bin/bwrap-real"
+ln -f "$APPDIR/sharun" "$APPDIR/bin/bwrap-real"
+rm "$APPDIR/bin/bwrap"
+install -m 755 "$SRC/packaging/appimage/bwrap-wrapper.sh" "$APPDIR/bin/bwrap"
+
+# Entry point: always zeile, never a bundled program picked by argv[0] or the first argument.
+install -m 755 "$SRC/packaging/appimage/AppRun.sh" "$APPDIR/AppRun.sh"
+install -m 644 "$SRC/packaging/appimage/AppRun.setup.sh" "$APPDIR/AppRun.setup"
 
 # Not needed: a second browser shell inside the bundle.
 rm -f "$APPDIR/bin/MiniBrowser" "$ARCHLIB/webkitgtk-6.0/MiniBrowser"

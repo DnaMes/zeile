@@ -56,7 +56,8 @@ handler for `.md` files (#41).
   document in the same window.
 - A portable Linux AppImage (#47), `zeile-VERSION-x86_64.AppImage`, for distributions without a
   package: it bundles Python, GTK4, WebKitGTK 6.0 and the Python dependencies (taken from Debian 13)
-  and runs on distributions that have none of them. WebKit's bubblewrap sandbox stays on. Release
+  and runs on distributions that have none of them. WebKit's bubblewrap sandbox stays on, with its
+  seccomp filter. The AppImage only ever starts zeile; its arguments are files. Release
   tags attach it and list it in `SHA256SUMS`; CI builds it in a Debian 13 container and starts it,
   headless, on Fedora 43 and Ubuntu 24.04 containers without GTK or WebKit.
 - `--self-test`: opens the window, checks that a document `<script>`, an `onerror` handler and a

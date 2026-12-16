@@ -201,4 +201,18 @@ def test_appimage_is_built_in_debian_and_started_elsewhere_with_the_sandbox_on()
             code = line.split("#", 1)[0]
             if "WEBKIT_DISABLE_SANDBOX" in code:
                 assert code.strip().startswith("unset "), f"{script.name}: {line}"
-    assert "sandbox-seen" in (root / "smoke-appimage.sh").read_text(encoding="utf-8")
+    smoke = (root / "smoke-appimage.sh").read_text(encoding="utf-8")
+    assert "sandbox-seen" in smoke
+    assert "Seccomp:[[:space:]]*2" in smoke, "the smoke must require the seccomp filter"
+    assert "for name in smoke.md python3 bwrap sh; do" in smoke, "files named like programs"
+
+
+def test_appimage_entry_runs_zeile_only_and_the_wrapper_keeps_the_filter() -> None:
+    root = WORKFLOWS.parent.parent / "packaging" / "appimage"
+    apprun = (root / "AppRun.sh").read_text(encoding="utf-8")
+    assert 'exec "$APPDIR/bin/zeile" -- "$@"' in apprun
+    assert "ARG0" not in apprun and "$1" not in apprun, "no dispatch on the arguments"
+    wrapper = (root / "bwrap-wrapper.sh").read_text(encoding="utf-8")
+    code = "\n".join(line.split("#", 1)[0] for line in wrapper.splitlines())
+    assert "seccomp" not in code, "the wrapper must leave WebKit's filter alone"
+    assert 'exec "$APPDIR/bin/bwrap-real" --args "$fd"' in wrapper

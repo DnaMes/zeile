@@ -116,10 +116,10 @@ next to it) and no network access. `--enable-mermaid` is not available in the Fl
 The AppImage bundles glibc, Python, GTK4, WebKitGTK and the Python dependencies (about 100 MB), so
 it needs none of them on the host; it needs FUSE 2 or 3 to start, or run it with
 `--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`) where there is no FUSE. WebKit's
-sandbox stays on and needs unprivileged user namespaces (the default on most distributions; on
-Ubuntu 24.04 the AppArmor restriction can block them). The wrapper that lets WebKit start its helpers
-inside the AppImage drops the seccomp filter WebKit adds; the namespace and mount isolation stays.
-It is tested headless, with the sandbox on, on Fedora 43 and Ubuntu 24.04 containers that have no
+sandbox stays on, seccomp filter included (checked: the web process runs in filter mode), and
+needs unprivileged user namespaces (the default on most distributions; on Ubuntu 24.04 the
+AppArmor restriction can block them). The AppImage always starts zeile and treats every argument
+as a file, even one named `python3` or `sh`. It is tested headless, with the sandbox on, on Fedora 43 and Ubuntu 24.04 containers that have no
 GTK or WebKit. It draws in software (no GPU driver is bundled or loaded), which is plenty for a
 document viewer. The libraries come from Debian 13 (their sources and licences are Debian's;
 `share/doc/zeile/` inside the AppImage lists the package versions).

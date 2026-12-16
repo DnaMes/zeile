@@ -3,7 +3,8 @@ name: Build AppImage
 # One portable x86_64 AppImage, built in a Debian 13 container (packaging/appimage/build-appimage.sh)
 # and then started, headless under cage, in clean containers of two other distributions that have
 # no GTK and no WebKit (packaging/appimage/smoke-appimage.sh). The WebKit sandbox stays on in the
-# smoke test: the containers get the security options bubblewrap needs, nothing is disabled.
+# smoke test: the containers get the security options bubblewrap needs, nothing is disabled, and
+# the test fails unless the web process runs under WebKit's seccomp filter (Seccomp: 2).
 # release.yml calls this workflow on a v*.*.* tag and attaches the artefact.
 
 on:
