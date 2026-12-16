@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Prove what the Flatpak sandbox really does: deps import, read-only home,
 # network isolation, and sibling-image rendering under headless cage.
 #   scripts/flatpak-check.sh

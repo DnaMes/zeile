@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Install zeile: launcher in ~/.local/bin, desktop entry, mime association,
 # man pages and shell completions.
 # Run with --uninstall to remove everything this script wrote.

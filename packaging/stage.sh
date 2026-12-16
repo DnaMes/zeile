@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Stage a system-wide zeile install into DESTDIR. Shared by the Arch, deb and rpm builds so
 # the layout is defined once.   packaging/stage.sh DESTDIR [PREFIX=/usr]
 set -euo pipefail

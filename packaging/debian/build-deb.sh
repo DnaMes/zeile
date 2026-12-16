@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Build zeile_<version>_all.deb into dist/ (run on Debian/Ubuntu, needs dpkg-deb and gettext).
 # The version comes from pyproject.toml, so there is no third hand-synced copy.
 # Depends python3-nh3 exists on Debian 13 but not on Ubuntu 24.04 (see README).

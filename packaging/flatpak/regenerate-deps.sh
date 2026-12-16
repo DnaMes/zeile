@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Regenerate python-deps.json (needs uv, the Flatpak GNOME 50 SDK and flatpak-pip-generator.py
 # from https://github.com/flatpak/flatpak-builder-tools/tree/master/pip).
 #   packaging/flatpak/regenerate-deps.sh /path/to/flatpak-pip-generator.py

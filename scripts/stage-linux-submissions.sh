@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Copy AUR and Flathub submission files for owner approval (does not publish).
 #   scripts/stage-linux-submissions.sh
 #   scripts/stage-linux-submissions.sh --force   # overwrite existing staged files

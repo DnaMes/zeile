@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # After a package is installed (inside a container): the dependencies import, the launcher and
 # desktop entry exist, and the real viewer opens a document in a headless compositor without
 # a traceback. Needs cage. Run by scripts/package-check.sh.

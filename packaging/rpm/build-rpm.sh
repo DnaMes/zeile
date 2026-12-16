@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Build the noarch rpm into dist/ (run on Fedora, needs rpm-build and gettext). The
 # source tarball comes from `git archive`, so it contains exactly the committed tree.
 set -euo pipefail

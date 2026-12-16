@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Verify zeile on one distro, inside a container: install the dependencies
 # with the native package manager, run the tests and the headless GUI matrix,
 # then an install/uninstall round trip into a throw-away $HOME.

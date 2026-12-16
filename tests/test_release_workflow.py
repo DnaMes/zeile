@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 """Tests for the atomic release publishing in .github/workflows/release.yml."""
 
 from __future__ import annotations

@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Build and smoke-test using packaging/PKGBUILD against the pinned GitHub tag archive.
 #   scripts/package-check-aur-pin.sh
 set -euo pipefail

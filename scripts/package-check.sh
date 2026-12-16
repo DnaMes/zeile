@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
 # Build one package in a clean container, install it and run packaging/smoke.sh.
 #   scripts/package-check.sh deb|rpm|arch      (needs docker; run from a clean, committed tree)
 set -euo pipefail
