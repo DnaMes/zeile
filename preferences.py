@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import tempfile
 from pathlib import Path
 
 from i18n import _
@@ -105,11 +106,11 @@ _WINDOW_MIN, _WINDOW_MAX = 200, 10000
 
 
 def _default_settings_path() -> Path:
-    return (
-        Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
-        / "zeile"
-        / "settings.json"
-    )
+    # The XDG spec: an empty or relative value is invalid and must be ignored. An
+    # empty one used to mean "the current directory" and wrote settings there.
+    config_home = os.environ.get("XDG_CONFIG_HOME") or ""
+    base = Path(config_home) if Path(config_home).is_absolute() else Path.home() / ".config"
+    return base / "zeile" / "settings.json"
 
 
 def _coerce_theme(theme: str) -> str:
@@ -282,7 +283,18 @@ def save_settings(settings: dict[str, str], *, path: Path | None = None) -> None
                 else "false"
             ),
         }
-        settings_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        # Write next to the target and rename over it: a crash or a full disk
+        # leaves the old file whole instead of a truncated one.
+        fd, tmp_name = tempfile.mkstemp(
+            dir=settings_path.parent, prefix=".settings-", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, indent=2))
+            os.replace(tmp_name, settings_path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
     except OSError:
         return
 

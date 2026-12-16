@@ -22,6 +22,7 @@ layers 1 and 2 cannot, which is why they live here.
 
 from __future__ import annotations
 
+import functools
 import html
 import math
 import re
@@ -269,8 +270,9 @@ def enhance_code_blocks(body: str) -> tuple[str, list[str]]:
     return _PRE_BLOCK_RE.sub(_wrap, body), texts
 
 
+@functools.cache
 def read_asset(name: str) -> str:
-    """Return the contents of an asset shipped next to this script."""
+    """Return the contents of an asset shipped next to this script (read once)."""
     return (Path(__file__).resolve().parent / "assets" / name).read_text(encoding="utf-8")
 
 

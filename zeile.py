@@ -1477,13 +1477,15 @@ def main() -> int:
 
     debug = args.debug or bool(os.environ.get("ZEILE_DEBUG"))
     settings = load_settings()
+    loaded = dict(settings)
     if args.theme is not None:
         settings["theme"] = _coerce_theme(args.theme)
     if args.body_font is not None:
         settings["body_font"] = _coerce_font(args.body_font, kind="body")
     if args.code_font is not None:
         settings["code_font"] = _coerce_font(args.code_font, kind="code")
-    save_settings(settings)
+    if settings != loaded:  # a flag changed something; plain starts write nothing
+        save_settings(settings)
 
     settings_path = _default_settings_path()
     return ZeileApp(
