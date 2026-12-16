@@ -157,8 +157,9 @@ one `Alt+Left` away.
   hash (failures too, in a bounded cache), so the document view itself never
   runs a live JS diagram renderer — off by default so the base install needs
   no Node.js. At most 20 diagrams per document are rendered; further ones
-  show their source with a note. `mmdc` runs in a private temporary
-  directory and is killed together with its helper processes after 30 seconds.
+  show their source with a note. `mmdc` runs in a user-private directory with a minimal environment and an empty
+  Puppeteer config, and after 30 seconds it is killed together with all its helper
+  processes, the browser included.
 - Symlinks resolved: the window shows the name you opened, but watches the
   real target — monitoring a symlink itself never reports edits to its target
 

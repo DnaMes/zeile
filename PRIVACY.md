@@ -63,8 +63,12 @@ deliberately or that contains anything from the document you opened. No
 the same check.
 
 If you use `--enable-mermaid`, it invokes `mmdc` (mermaid-cli) as a local
-subprocess, started in a private temporary directory, to render a diagram to
-a temporary SVG file, deleted immediately after being read. No diagram source or output is written anywhere
+subprocess to render a diagram to a temporary SVG file, deleted immediately after
+being read. The subprocess starts in a fresh directory under `$XDG_RUNTIME_DIR/zeile-mmdc`
+(or `$XDG_CACHE_HOME/zeile/mmdc`), readable only by you, with a minimal environment
+(`PATH`, `HOME`, locale, `XDG_*`, `PUPPETEER_*` and a few font and library variables), and
+that directory holds an empty `.puppeteerrc.json` so Puppeteer does not search upward for
+a configuration file planted by someone else in a shared directory such as `/tmp`. No diagram source or output is written anywhere
 persistent. zeile does not sandbox or network-isolate `mmdc` (it runs a headless
 Chromium): enable the flag only for documents you trust.
 

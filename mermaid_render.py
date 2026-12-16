@@ -86,17 +86,145 @@ def _remember(key: str, value: str | tuple[str, str]) -> None:
         _cache.popitem(last=False)
 
 
+# Puppeteer (inside mmdc) searches upward from its working directory for executable
+# configuration (.puppeteerrc.cjs, puppeteer.config.js, package.json). Every
+# searched name is listed in puppeteer's getConfiguration.ts; the search stops at
+# the first directory that holds one, so a config of our own in the working
+# directory ends it before it can reach a shared parent such as /tmp.
+_PUPPETEER_CONFIG_NAME = ".puppeteerrc.json"
+_KILL_WAIT_SEC = 5.0
+
+# What mmdc and the browser it starts need from the environment. Anything that
+# loads code (NODE_OPTIONS, NODE_PATH, LD_PRELOAD, npm_config_*) is not passed on.
+_ENV_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LANGUAGE",
+        "TMPDIR",
+        "TZ",
+        "LD_LIBRARY_PATH",
+        "DBUS_SESSION_BUS_ADDRESS",
+    }
+)
+_ENV_PREFIXES = ("LC_", "XDG_", "PUPPETEER_", "FONTCONFIG_")
+
+
+def _mmdc_env() -> dict[str, str]:
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k in _ENV_NAMES or k.startswith(_ENV_PREFIXES)
+    }
+
+
+def _private_base() -> Path | None:
+    """A directory only this user can enter, to hold the per-run working directories.
+
+    $XDG_RUNTIME_DIR first (already private, cleared at logout), then
+    $XDG_CACHE_HOME/zeile/mmdc. None if neither works; the caller then falls back
+    to the system temp directory, where the config file written next to mmdc's
+    input still ends Puppeteer's search.
+    """
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or ""
+    cache = os.environ.get("XDG_CACHE_HOME") or ""
+    candidates = []
+    if os.path.isabs(runtime):
+        candidates.append(Path(runtime) / "zeile-mmdc")
+    cache_home = Path(cache) if os.path.isabs(cache) else Path.home() / ".cache"
+    candidates.append(cache_home / "zeile" / "mmdc")
+    for base in candidates:
+        try:
+            base.mkdir(mode=0o700, parents=True, exist_ok=True)
+            base.chmod(0o700)
+            info = base.stat()
+        except OSError:
+            continue
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
+            continue
+        return base
+    return None
+
+
+def _children_by_parent() -> dict[int, list[int]]:
+    """pid -> child pids for every process, read from /proc (empty without it)."""
+    children: dict[int, list[int]] = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return children
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as fh:
+                stat = fh.read()
+            ppid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children.setdefault(ppid, []).append(int(name))
+    return children
+
+
+def _descendants(root: int) -> set[int]:
+    children = _children_by_parent()
+    found: set[int] = set()
+    todo = [root]
+    while todo:
+        for child in children.get(todo.pop(), []):
+            if child not in found:
+                found.add(child)
+                todo.append(child)
+    return found
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """SIGKILL mmdc, its process group and every descendant, whatever session.
+
+    Puppeteer starts Chromium detached (its own session), so the group kill alone
+    misses it. The tree is frozen with SIGSTOP and re-collected until it stops
+    growing, so nothing can fork away while it is being listed; a stopped
+    process still dies from SIGKILL. Without /proc (macOS, Windows) only the
+    group, or the process itself, is killed.
+    """
+    tree: set[int] = set()
+    for _ in range(5):
+        found = _descendants(proc.pid) - tree
+        if not found:
+            break
+        tree |= found
+        for pid in found:
+            try:
+                os.kill(pid, signal.SIGSTOP)
+            except (OSError, AttributeError):
+                pass
+    for pid in tree:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (OSError, AttributeError):
+            pass
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:  # Windows has no process groups here
+            proc.kill()
+    except ProcessLookupError:
+        pass
+
+
 def _run_mmdc(argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess:
-    """Run mmdc in `cwd` as its own session; on timeout kill its whole process group.
+    """Run mmdc in `cwd` with a minimal environment; on timeout kill the whole tree.
 
     mmdc starts a headless Chromium through Puppeteer. Killing only the mmdc
-    process on a timeout would leave the browser (and its pipes) running, and
-    the inherited working directory would let a hostile folder plant a puppeteer
-    config next to the document.
+    process on a timeout would leave the browser (and its pipes) running.
     """
     proc = subprocess.Popen(
         argv,
         cwd=cwd,
+        env=_mmdc_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=True,
@@ -104,14 +232,13 @@ def _run_mmdc(argv: list[str], cwd: Path, timeout: float) -> subprocess.Complete
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
+        _kill_tree(proc)
         try:
-            if hasattr(os, "killpg"):
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:  # Windows has no process groups here
-                proc.kill()
-        except ProcessLookupError:
-            pass
-        proc.communicate()
+            proc.communicate(timeout=_KILL_WAIT_SEC)
+        except subprocess.TimeoutExpired:  # something still holds the pipes: let go
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
         raise subprocess.TimeoutExpired(argv, timeout, stderr=exc.stderr) from None
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
@@ -189,8 +316,10 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
         raise MermaidUnavailable()
 
     try:
-        with tempfile.TemporaryDirectory(prefix="zeile-mermaid-") as tmp_name:
+        base = _private_base()
+        with tempfile.TemporaryDirectory(prefix="zeile-mermaid-", dir=base) as tmp_name:
             tmp = Path(tmp_name)
+            (tmp / _PUPPETEER_CONFIG_NAME).write_text("{}", encoding="utf-8")
             in_path = tmp / "diagram.mmd"
             out_path = tmp / "diagram.svg"
             config_path = tmp / "config.json"

@@ -13,6 +13,7 @@ never need the real mermaid-cli binary.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -303,3 +304,89 @@ def test_the_cache_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert len(counter.read_text().split()) == calls
     render_svg("graph TD; A-->B0;", dark=False)  # oldest: evicted, rendered again
     assert len(counter.read_text().split()) == calls + 1
+
+
+def _record_script(record: Path) -> str:
+    """A fake mmdc that notes where and how it was started, then writes a valid SVG."""
+    return (
+        _WRITE_SVG
+        + '{ pwd; cat .puppeteerrc.json; echo; echo "node=${NODE_OPTIONS-unset}";'
+        + ' echo "pup=${PUPPETEER_EXECUTABLE_PATH-unset}"; }'
+        + f' > "{record}"\n'
+        + 'printf "<svg><g/></svg>" > "$out"\n'
+    )
+
+
+@posix_shell_only
+def test_workdir_is_user_private_and_carries_an_empty_puppeteer_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Puppeteer searches upward from the cwd for executable config (.puppeteerrc.cjs).
+    The cwd must sit in a private directory, and hold its own config that ends the
+    search before it can reach a shared parent such as /tmp."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(mode=0o700)
+    record = tmp_path / "record"
+    _install_fake_mmdc(tmp_path, monkeypatch, _record_script(record))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run_dir))
+    render_svg("graph TD; A-->B;", dark=False)
+    lines = record.read_text().splitlines()
+    work = Path(lines[0])
+    assert work.parent == run_dir / "zeile-mmdc"
+    assert work.name.startswith("zeile-mermaid-")
+    assert lines[1] == "{}"
+    assert (run_dir / "zeile-mmdc").stat().st_mode & 0o777 == 0o700
+    assert list((run_dir / "zeile-mmdc").iterdir()) == []  # cleaned up
+
+
+@posix_shell_only
+def test_workdir_falls_back_to_the_private_cache_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "record"
+    _install_fake_mmdc(tmp_path, monkeypatch, _record_script(record))
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    render_svg("graph TD; A-->B;", dark=False)
+    work = Path(record.read_text().splitlines()[0])
+    assert work.parent == tmp_path / "cache" / "zeile" / "mmdc"
+    assert (tmp_path / "cache" / "zeile" / "mmdc").stat().st_mode & 0o777 == 0o700
+
+
+@posix_shell_only
+def test_mmdc_gets_a_minimal_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "record"
+    _install_fake_mmdc(tmp_path, monkeypatch, _record_script(record))
+    monkeypatch.setenv("NODE_OPTIONS", "--require=/tmp/evil.js")
+    monkeypatch.setenv("PUPPETEER_EXECUTABLE_PATH", "/opt/chromium")
+    render_svg("graph TD; A-->B;", dark=False)
+    lines = record.read_text().splitlines()
+    assert "node=unset" in lines  # code-loading variables are not passed on
+    assert "pup=/opt/chromium" in lines  # the documented Puppeteer settings are
+
+
+@posix_shell_only
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="needs setsid")
+def test_timeout_kills_a_detached_grandchild_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chromium runs in its own session; killing mmdc's process group misses it."""
+    pid_file = tmp_path / "browser.pid"
+    _install_fake_mmdc(
+        tmp_path,
+        monkeypatch,
+        f"setsid sh -c 'echo $$ > \"{pid_file}\"; exec sleep 30' &\nwait\n",
+    )
+    started = time.monotonic()
+    with pytest.raises(MermaidRenderError) as ei:
+        render_svg("graph TD; A-->B;", dark=False, timeout=1.0)
+    assert ei.value.kind == "timeout"
+    assert time.monotonic() - started < 10, "the timeout cleanup was not bounded"
+    browser = int(pid_file.read_text())
+    deadline = time.monotonic() + 3
+    while _alive(browser) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(browser), "the detached browser outlived the timeout"
