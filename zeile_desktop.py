@@ -533,9 +533,12 @@ CANARY_PROBE = "(window.__zeileCanary === undefined) && (1 + 1 === 2)"
 
 FIND_SCHEME = "zeile-find"
 
-# Find in page, driven entirely from Python (document script is off, so the page has no
-# event handlers: the bar's links and its <form> navigate to zeile-find:// URLs that the
-# navigation guard cancels and Shell.handle_link turns into find_step()/find_close()).
+# Find in page, driven entirely from Python. Document script is off, so the page has no
+# event handlers and no engine callbacks (WebView2 skips a TreeWalker filter function too,
+# which is why the walk below filters in plain code); the document's CSP has
+# `form-action 'none'`, so there is no <form> either. The bar's links navigate to
+# zeile-find:// URLs that the navigation guard cancels and Shell.handle_link turns into
+# find_step()/find_close(); typing is picked up by Shell._find_poll reading the field back.
 # Matches are wrapped in <mark> by walking text nodes, styled through the CSSOM (allowed by
 # the CSP) and removed again on close; nothing is evaluated from document text: the query
 # arrives as a JSON string literal and goes through an escaped RegExp.
@@ -568,15 +571,13 @@ if (!window.zeileFind) { window.zeileFind = (function () {
     clear();
     if (!q) { return [0, 0]; }
     var re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function (n) {
-        var p = n.parentNode;
-        var skip = p.closest && p.closest('#zeile-findbar, script, style, svg');
-        return (n.nodeValue && !skip) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      }
-    });
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var nodes = [];
-    while (walker.nextNode()) { nodes.push(walker.currentNode); }
+    while (walker.nextNode()) {
+      var n = walker.currentNode, p = n.parentNode;
+      var skip = p.closest && p.closest('#zeile-findbar, script, style, svg');
+      if (n.nodeValue && !skip) { nodes.push(n); }
+    }
     nodes.forEach(function (n) {
       var t = n.nodeValue, m, last = 0, frag = null;
       re.lastIndex = 0;
@@ -608,11 +609,9 @@ if (!window.zeileFind) { window.zeileFind = (function () {
   function open(labels) {
     var bar = document.getElementById('zeile-findbar');
     if (!bar) {
-      bar = document.createElement('form');
+      bar = document.createElement('div');
       bar.id = 'zeile-findbar';
-      bar.setAttribute('action', 'zeile-find://go');
-      bar.setAttribute('method', 'get');
-      bar.setAttribute('autocomplete', 'off');
+      bar.setAttribute('role', 'search');
       bar.style.cssText = 'position:fixed;top:8px;right:16px;z-index:2147483647;'
         + 'display:flex;gap:8px;align-items:center;padding:6px 10px;background:Canvas;'
         + 'color:CanvasText;'
@@ -620,6 +619,7 @@ if (!window.zeileFind) { window.zeileFind = (function () {
         + 'box-shadow:0 2px 8px rgba(0,0,0,.3)';
       var input = document.createElement('input');
       input.id = 'zeile-find-input'; input.type = 'text';
+      input.setAttribute('autocomplete', 'off');
       input.setAttribute('placeholder', labels.placeholder);
       input.setAttribute('aria-label', labels.placeholder);
       input.style.cssText = 'width:16em;font:inherit;padding:2px 6px';
@@ -1010,7 +1010,7 @@ class Shell:
 
     def _find_poll(self) -> None:
         """Search while the user types. The page has no event handlers (script is off),
-        so the field is read back; Enter and the bar's buttons arrive as links instead."""
+        so the field is read back; the bar's buttons arrive as links instead."""
         while self._find_open and not self.locked:
             time.sleep(self.find_poll_interval)
             try:
@@ -1051,7 +1051,7 @@ class Shell:
 
     def _handle_find_link(self, uri: str) -> None:
         action = urlparse(uri).netloc
-        if action in ("go", "next"):
+        if action == "next":
             self.find_step(1)
         elif action == "prev":
             self.find_step(-1)
@@ -2375,17 +2375,6 @@ class SelfTest:
             "find: previous wraps to the last match and scrolls there",
             self._wait_for(lambda: active() == 4 and self._scroll_y() > 100),
             f"index={active()} scrollY={self._scroll_y()}",
-        )
-        # Enter in the field submits the bar's form: a navigation the guard cancels.
-        js("(document.getElementById('zeile-find-input').value = 'NEEDLE', 1)")
-        d.shell.find_poll_interval = 0  # the poll thread ends; only the form can search now
-        time.sleep(0.6)
-        d.shell.find_count = 0
-        js("document.getElementById('zeile-findbar').requestSubmit(), true")
-        self.record(
-            "find: Enter in the field (form submit) searches",
-            self._wait_for(lambda: d.shell.find_count == 4),
-            f"count={d.shell.find_count} seen={d.guard.seen[-3:]}",
         )
         self.record(
             "find: Escape (the guard's key hook) closes the bar",

@@ -1144,7 +1144,7 @@ def test_find_links_and_escape_drive_the_same_functions(shell: zd.Shell, doc: Pa
     shell.open(doc)
     shell.dispatch("find")
     shell.backend.eval_answers[:] = ["a", [2, 1]]  # type: ignore[attr-defined]
-    shell.handle_link("zeile-find://go?")
+    shell.handle_link("zeile-find://next")
     assert shell.find_count == 2
     shell.backend.eval_answers[:] = ["a", [2, 2]]  # type: ignore[attr-defined]
     shell.handle_link("zeile-find://next")
