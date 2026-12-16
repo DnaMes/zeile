@@ -30,7 +30,7 @@ def test_the_shells_own_load_of_the_document_stays_a_load(doc: Path) -> None:
     assert decide(doc.as_uri(), doc).action is Action.LOAD
 
 
-@pytest.mark.parametrize("suffix", ["", "?x=1", "?x=1#top", "?"])
+@pytest.mark.parametrize("suffix", ["", "?x=1", "?x=1#top", "?", "?#top"])
 def test_a_user_navigation_to_the_document_rerenders(doc: Path, suffix: str) -> None:
     decision = decide(doc.as_uri() + suffix, doc, user_navigation=True)
     assert (decision.action, decision.target) == (Action.NAVIGATE, doc.resolve())
@@ -101,6 +101,23 @@ def test_backend_tells_the_shell_who_started_the_navigation(
         fake, None, decision, WebKit.PolicyDecisionType.NAVIGATION_ACTION
     )
     assert seen == [expected]
+    assert fake.user_navigation is False  # not left set for the next caller
+
+
+def test_user_navigation_is_reset_even_when_the_shell_raises() -> None:
+    WebKit = _gi()
+    from webkitgtk_view import WebKitGtkView
+
+    def boom(_uri: str):
+        raise RuntimeError("shell bug")
+
+    fake = SimpleNamespace(user_navigation=False, on_navigation=boom)
+    decision = _Decision("file:///x", WebKit.NavigationType.LINK_CLICKED)
+    WebKitGtkView._on_decide_policy(
+        fake, None, decision, WebKit.PolicyDecisionType.NAVIGATION_ACTION
+    )
+    assert decision.calls == ["ignore"]
+    assert fake.user_navigation is False
 
 
 def _shell(zeile, doc: Path, **attrs):

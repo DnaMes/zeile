@@ -88,7 +88,9 @@ def _decide(uri: str, document: Path, user_navigation: bool) -> Decision:
             return Decision(Action.NAVIGATE, target=target)
         if action == "load":
             if user_navigation and target == document.resolve():
-                if parsed.query or not parsed.fragment:
+                # urlparse() reports an empty query ("doc.md?#top") as none at all.
+                has_query = "?" in uri.split("#", 1)[0]
+                if has_query or not parsed.fragment:
                     return Decision(Action.NAVIGATE, target=target)
             return Decision(Action.LOAD)
         return Decision(Action.CONFIRM_OPEN, target=target)

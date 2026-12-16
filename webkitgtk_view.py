@@ -124,12 +124,13 @@ class WebKitGtkView:
             uri = action.get_request().get_uri()
             # load_html() (the shell's own load) is OTHER; a link click, reload
             # or history step is not.
-            self.user_navigation = (
-                action.get_navigation_type() != WebKit.NavigationType.OTHER
-            )
+            nav_type = action.get_navigation_type()
+            self.user_navigation = nav_type != WebKit.NavigationType.OTHER
             allowed = self.on_navigation(uri).action is Action.LOAD
         except Exception:
             allowed = False
+        finally:
+            self.user_navigation = False
         if allowed:
             decision.use()
         else:
