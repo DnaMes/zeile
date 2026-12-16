@@ -106,7 +106,7 @@ packages install under `/usr` and never claim the markdown default handler; opt 
 | Arch | `packaging/PKGBUILD` (`makepkg -si`) |
 | Debian 13 | `sudo apt install ./zeile_VERSION_all.deb` (build it yourself with `packaging/debian/build-deb.sh`). Ubuntu 24.04 has no `python3-nh3` package, so install `nh3` with pip first and use `./install.sh` instead of the `.deb`. |
 | Fedora | `sudo dnf install ./zeile-VERSION-1.fc43.noarch.rpm` (build it with `packaging/rpm/build-rpm.sh`) |
-| Any x86_64 Linux | `chmod +x zeile-VERSION-x86_64.AppImage && ./zeile-VERSION-x86_64.AppImage README.md` (build it with `packaging/appimage/build-appimage.sh` in a Debian 13 container). On Ubuntu 24.04 and later, AppArmor blocks unprivileged user namespaces by default, so WebKit's sandbox cannot start from an AppImage and zeile refuses to run without it; use the `.deb` route above or the Flatpak there. |
+| Any x86_64 Linux | `chmod +x zeile-VERSION-x86_64.AppImage && ./zeile-VERSION-x86_64.AppImage README.md` (build it with `packaging/appimage/build-appimage.sh` in a Debian 13 container). On Ubuntu 24.04 and later, AppArmor blocks unprivileged user namespaces by default, so WebKit's sandbox cannot start from an AppImage and zeile refuses to run without it; use the Flatpak or the `install.sh` route from the Debian row there. |
 | Flatpak | `flatpak-builder --user --install --force-clean build-dir packaging/flatpak/com.erdlabs.zeile.yml`. Flathub is not published yet. |
 
 The Flatpak has read-only access to your home directory (so a document can show the images

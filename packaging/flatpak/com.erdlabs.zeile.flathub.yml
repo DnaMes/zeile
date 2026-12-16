@@ -42,7 +42,7 @@ modules:
     sources:
       - type: archive
         url: https://github.com/DnaMes/zeile/archive/refs/tags/v0.6.0.tar.gz
-        sha256: f132c0eb3e8072dcf07c8b99a33fd85cd1e6657bad974469d13c56474bd2faaa
+        sha256: 8a5ae641f07bf7cac9770fec22260d95d236c031a2cebae58072ff43974ee411
         strip-components: 1
       - type: script
         dest-filename: zeile-launcher.sh
