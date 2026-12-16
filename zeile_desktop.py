@@ -1323,8 +1323,11 @@ class SelfTest:
         title = d.backend.eval_js("document.title")
         self.record("page survived the blocked navigation", title is not None, repr(title))
         self.record(
-            "guard saw only own loads and the blocked URL",
-            all(u.startswith(("data:", "about:", url)) for u in d.guard.seen),
+            "guard saw only own loads, the copy link and the blocked URL",
+            all(
+                u.startswith(("data:", "about:", "zeile-copy://", url))
+                for u in d.guard.seen
+            ),
             repr(d.guard.seen),
         )
 
