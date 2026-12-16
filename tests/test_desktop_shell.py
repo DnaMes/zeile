@@ -121,6 +121,7 @@ def shell(tmp_path: Path):
         opener=lambda uri: opened.append(uri) or True,
     )
     sh.opened = opened  # type: ignore[attr-defined]
+    sh.find_poll_interval = 0  # no as-you-type thread in unit tests
     return sh
 
 
@@ -1271,3 +1272,36 @@ def test_the_new_menu_entries_exist_with_their_shortcuts() -> None:
     assert accel["find"] == "Mod+F" and accel["export_pdf"] == "Mod+Shift+E"
     assert accel["find_close"] == "Esc"
     assert "Outline" in [m.label for m in zd.menu_items()]
+
+
+def test_typing_searches_once_per_change(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    backend = shell.backend
+    backend.eval_answers[:] = ["pri", [2, 1]]  # type: ignore[attr-defined]
+    shell.find_step(0, only_if_changed=True)
+    assert shell.find_count == 2
+    searched = len(backend.evals)  # type: ignore[attr-defined]
+    backend.eval_answers[:] = ["pri"]  # type: ignore[attr-defined]
+    shell.find_step(0, only_if_changed=True)  # unchanged: read the field, do nothing else
+    assert len(backend.evals) == searched + 1  # type: ignore[attr-defined]
+    assert shell.find_count == 2
+
+
+def test_escape_closes_find_only_when_it_is_open(
+    tmp_path: Path, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _driver(FakeWindow(), doc, tmp_path)
+    driver.shell.backend = FakeBackend()  # type: ignore[assignment]
+    driver.shell.open(doc)
+    assert driver.guard.on_escape() is False  # nothing open: the key passes through
+    driver.shell.find_poll_interval = 0
+    driver.shell.dispatch("find")
+    assert driver.guard.on_escape() is True
+    import time
+
+    for _ in range(50):
+        if not driver.shell.find_active:
+            break
+        time.sleep(0.02)
+    assert not driver.shell.find_active

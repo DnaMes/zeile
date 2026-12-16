@@ -881,6 +881,8 @@ class Shell:
         self._find_open = False
         self._find_text = ""
         self.find_count = 0
+        self.find_poll_interval = 0.25  # seconds; 0 turns the as-you-type poll off
+        self._find_lock = threading.Lock()
         self.settings = settings
         self.enable_mermaid = enable_mermaid
         self.settings_path = settings_path
@@ -1002,36 +1004,50 @@ class Shell:
             "close": _("Close"),
         }
         self.backend.run_js(FIND_JS + f"zeileFind.open({json.dumps(labels)});")
-        self._find_open = True
+        was_open, self._find_open = self._find_open, True
+        if not was_open and self.find_poll_interval > 0:
+            threading.Thread(target=self._find_poll, daemon=True).start()
 
-    def find_step(self, delta: int = 1) -> None:
-        """Enter or a bar button: a changed query searches, the same one moves on."""
-        if self.locked or not self._find_open:
-            return
-        text = self.backend.eval_js("zeileFind.value()")
-        if not isinstance(text, str):
-            return
-        if text != self._find_text:
-            self._find_text = text
-            result = self.backend.eval_js(f"zeileFind.search({json.dumps(text)})")
-        else:
-            result = self.backend.eval_js(f"zeileFind.step({int(delta)})")
-        try:
-            self.find_count = int(result[0])
-        except (TypeError, ValueError, IndexError):
-            self.find_count = 0
-        if self.find_count:
-            status = _n("%d match", "%d matches", self.find_count) % self.find_count
-        else:
-            status = _("No matches") if text else ""
-        self.backend.run_js(f"zeileFind.status({json.dumps(status)});")
+    def _find_poll(self) -> None:
+        """Search while the user types. The page has no event handlers (script is off),
+        so the field is read back; Enter and the bar's buttons arrive as links instead."""
+        while self._find_open and not self.locked:
+            time.sleep(self.find_poll_interval)
+            try:
+                self.find_step(0, only_if_changed=True)
+            except Exception as exc:  # noqa: BLE001 - a failed poll must not end the search
+                print(f"zeile: find poll failed: {type(exc).__name__}", file=sys.stderr)
+
+    def find_step(self, delta: int = 1, *, only_if_changed: bool = False) -> None:
+        """A changed query searches, the same one moves on (`delta` matches)."""
+        with self._find_lock:
+            if self.locked or not self._find_open:
+                return
+            text = self.backend.eval_js("zeileFind.value()")
+            if not isinstance(text, str) or (only_if_changed and text == self._find_text):
+                return
+            if text != self._find_text:
+                self._find_text = text
+                result = self.backend.eval_js(f"zeileFind.search({json.dumps(text)})")
+            else:
+                result = self.backend.eval_js(f"zeileFind.step({int(delta)})")
+            try:
+                self.find_count = int(result[0])
+            except (TypeError, ValueError, IndexError):
+                self.find_count = 0
+            if self.find_count:
+                status = _n("%d match", "%d matches", self.find_count) % self.find_count
+            else:
+                status = _("No matches") if text else ""
+            self.backend.run_js(f"zeileFind.status({json.dumps(status)});")
 
     def find_close(self) -> None:
-        if self._find_open:
-            self._find_open = False
-            self._find_text = ""
-            self.find_count = 0
-            self.backend.run_js("zeileFind.close();")
+        with self._find_lock:
+            if self._find_open:
+                self._find_open = False
+                self._find_text = ""
+                self.find_count = 0
+                self.backend.run_js("zeileFind.close();")
 
     def _handle_find_link(self, uri: str) -> None:
         action = urlparse(uri).netloc
@@ -1393,12 +1409,22 @@ def harden_windows(
                 except Exception:  # noqa: BLE001 - a key press must never break the view
                     pass
 
-            controller = getattr(webview, "CoreWebView2Controller", None)
-            if controller is not None:
+            # Only a convenience (Escape closes find): never worth failing the hardening.
+            try:
+                # The WinForms control keeps its controller in a private field only.
+                from System.Reflection import (  # type: ignore[import-not-found]
+                    BindingFlags,
+                )
+
+                field = webview.GetType().GetField(
+                    "_coreWebView2Controller",
+                    BindingFlags.NonPublic | BindingFlags.Instance,
+                )
+                controller = field.GetValue(webview)
                 controller.AcceleratorKeyPressed += on_accelerator_key
                 notes.append("escape key handler registered")
-            else:
-                notes.append("escape key handler unavailable")
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"escape key handler unavailable: {type(exc).__name__}")
             webview.NavigationStarting += on_navigation_starting
             core.FrameNavigationStarting += on_frame_navigation
             core.WebResourceRequested += on_resource_requested
@@ -1855,10 +1881,12 @@ class PywebviewBackend:
 
         def build() -> dict[str, Any]:
             buttons = _mac_confirm_alert("m", "d").buttons()
+            titles = [str(b.title()) for b in buttons]
+            # AppKit makes the first button the default one (Return); the key
+            # equivalent is only assigned when the alert is shown, so read the order.
             return {
-                "buttons": [str(b.title()) for b in buttons],
-                "default_button_is_cancel": str(buttons[0].keyEquivalent()) == "\r"
-                and str(buttons[0].title()) == _("Cancel"),
+                "buttons": titles,
+                "default_button_is_cancel": titles[:1] == [_("Cancel")],
             }
 
         return _on_main_thread(build)
@@ -1866,10 +1894,12 @@ class PywebviewBackend:
     def print_available(self) -> bool:
         """The print API exists and (macOS) a print operation can be made; none is run."""
         if sys.platform == "win32":
-            core = self.window.native.browser.webview.CoreWebView2
             return _on_ui_thread(
                 self.window,
-                lambda: hasattr(core, "ShowPrintUI") and hasattr(core, "PrintToPdfAsync"),
+                lambda: (
+                    hasattr(self._core(), "ShowPrintUI")
+                    and hasattr(self._core(), "PrintToPdfAsync")
+                ),
             )
         from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
 
@@ -1915,6 +1945,10 @@ class PywebviewBackend:
         except Exception as exc:  # noqa: BLE001 - the viewer works without the menu
             print(f"zeile: outline menu failed: {exc!r}", file=sys.stderr)
 
+    def _core(self) -> Any:
+        """WebView2's CoreWebView2; only valid on the form's UI thread."""
+        return self.window.native.browser.webview.CoreWebView2
+
     def print_page(self) -> None:
         """The system's print dialog (WebView2 ShowPrintUI, NSPrintOperation)."""
         try:
@@ -1923,10 +1957,9 @@ class PywebviewBackend:
                     CoreWebView2PrintDialogKind,
                 )
 
-                core = self.window.native.browser.webview.CoreWebView2
                 _on_ui_thread(
                     self.window,
-                    lambda: core.ShowPrintUI(CoreWebView2PrintDialogKind.Browser),
+                    lambda: self._core().ShowPrintUI(CoreWebView2PrintDialogKind.Browser),
                 )
             elif sys.platform == "darwin":
                 from webview.platforms.cocoa import (  # type: ignore[import-not-found]
@@ -1948,9 +1981,9 @@ class PywebviewBackend:
     def export_pdf(self, target: Path) -> bool:
         """Write the page to `target` without any print dialog. True when it was written."""
         if sys.platform == "win32":
-            core = self.window.native.browser.webview.CoreWebView2
 
             def start() -> Any:
+                core = self._core()
                 settings = core.Environment.CreatePrintSettings()
                 settings.ShouldPrintHeaderAndFooter = False
                 return core.PrintToPdfAsync(str(target), settings)
@@ -2228,7 +2261,7 @@ class SelfTest:
         )
         self._wait_loaded()
 
-    def _wait_for(self, check: Callable[[], bool], timeout: float = 15.0) -> bool:
+    def _wait_for(self, check: Callable[[], bool], timeout: float = 8.0) -> bool:
         deadline = time.time() + timeout
         while time.time() < deadline:
             if check():
@@ -2302,12 +2335,13 @@ class SelfTest:
         self.record(
             "find bar opens", js("!!document.getElementById('zeile-find-input')") is True
         )
+        # Typing: the shell reads the field back (the page has no event handlers).
         js("(document.getElementById('zeile-find-input').value = 'needle', 1)")
-        # Enter in the field submits the bar's form: a real navigation the guard cancels.
-        js("document.getElementById('zeile-findbar').requestSubmit(), true")
         found = self._wait_for(lambda: d.shell.find_count == 4)
         self.record(
-            "find: Enter highlights every match", found, f"count={d.shell.find_count}"
+            "find: typing highlights every match",
+            found,
+            f"count={d.shell.find_count} seen={d.guard.seen[-3:]}",
         )
         marks = js("document.querySelectorAll('mark[data-zeile-find]').length")
         self.record("find: four <mark> elements in the page", marks == 4, repr(marks))
@@ -2328,14 +2362,30 @@ class SelfTest:
         self.record(
             "find: the next button moves to match 2",
             self._wait_for(lambda: active() == 2),
-            f"index={active()}",
+            f"index={active()} seen={d.guard.seen[-3:]}",
         )
         js(click % "prev")
+        self.record(
+            "find: the previous button moves back to match 1",
+            self._wait_for(lambda: active() == 1),
+            f"index={active()}",
+        )
         js(click % "prev")  # wraps around to the last match, which is far down the page
         self.record(
             "find: previous wraps to the last match and scrolls there",
             self._wait_for(lambda: active() == 4 and self._scroll_y() > 100),
             f"index={active()} scrollY={self._scroll_y()}",
+        )
+        # Enter in the field submits the bar's form: a navigation the guard cancels.
+        js("(document.getElementById('zeile-find-input').value = 'NEEDLE', 1)")
+        d.shell.find_poll_interval = 0  # the poll thread ends; only the form can search now
+        time.sleep(0.6)
+        d.shell.find_count = 0
+        js("document.getElementById('zeile-findbar').requestSubmit(), true")
+        self.record(
+            "find: Enter in the field (form submit) searches",
+            self._wait_for(lambda: d.shell.find_count == 4),
+            f"count={d.shell.find_count} seen={d.guard.seen[-3:]}",
         )
         self.record(
             "find: Escape (the guard's key hook) closes the bar",
@@ -2353,13 +2403,16 @@ class SelfTest:
 
     def _pdf_check(self, tmp: Path) -> None:
         out = tmp / "export.pdf"
+        shown: list[str] = []
+        # A failed export shows a modal message; in CI that would hang, so record it.
+        self.driver.backend.show_message = lambda title, text: shown.append(text)  # type: ignore[method-assign]
         ok = self.driver.shell.export_pdf(out)
         head = out.read_bytes()[:5] if out.is_file() else b""
         size = out.stat().st_size if out.is_file() else 0
         self.record(
             "PDF export wrote a non-empty file starting with %PDF",
             ok and size > 0 and head == b"%PDF-",
-            f"ok={ok} size={size} head={head!r}",
+            f"ok={ok} size={size} head={head!r} shown={shown}",
         )
         data = out.read_bytes() if out.is_file() else b""
         pages = len(re.findall(rb"/Type\s*/Page\b", data))
