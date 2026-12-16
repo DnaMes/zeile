@@ -32,6 +32,7 @@ class Action(Enum):
     NAVIGATE = "navigate"  # another .md file: re-render it in the same window
     COPY = "copy"  # a code-block copy button
     EXTERNAL = "external"  # hand it to the system opener; the view loads nothing
+    IGNORE = "ignore"  # do nothing at all (unparsable, unsafe or unsupported)
 
 
 @dataclass(frozen=True)
@@ -41,13 +42,28 @@ class Decision:
     copy_index: int | None = None  # COPY: the code block
 
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def decide(uri: str, document: Path) -> Decision:
     """Decide what a navigation request to `uri` does while `document` is open.
 
     Only file:// URIs under the document's directory ever load in the view; a
     local markdown link re-enters our renderer (loading it directly would show the
-    raw source with no way back); everything else is external.
+    raw source with no way back); everything else is external. It fails closed:
+    a URI that cannot be parsed or resolved (a NUL byte, a malformed host) is
+    IGNORE, never an exception, because a backend whose handler raises may fall
+    back to loading the URI.
     """
+    try:
+        return _decide(uri, document)
+    except (ValueError, OSError, RuntimeError):
+        return Decision(Action.IGNORE)
+
+
+def _decide(uri: str, document: Path) -> Decision:
+    if not isinstance(uri, str) or _CONTROL_CHARS_RE.search(uri):
+        return Decision(Action.IGNORE)
     parsed = urlparse(uri)
     scheme = parsed.scheme.lower()
     if scheme == COPY_SCHEME:

@@ -116,8 +116,14 @@ class WebKitGtkView:
         if decision_type != WebKit.PolicyDecisionType.NAVIGATION_ACTION:
             decision.use()
             return True
-        uri = decision.get_navigation_action().get_request().get_uri()
-        if self.on_navigation(uri).action is Action.LOAD:
+        # Fail closed: when a handler raises, WebKit applies its default and
+        # allows the navigation, so every error path must end in ignore().
+        try:
+            uri = decision.get_navigation_action().get_request().get_uri()
+            allowed = self.on_navigation(uri).action is Action.LOAD
+        except Exception:
+            allowed = False
+        if allowed:
             decision.use()
         else:
             decision.ignore()

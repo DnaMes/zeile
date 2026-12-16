@@ -787,8 +787,20 @@ class Viewer(Gtk.ApplicationWindow):
             # to break ("check this first" in the security notes).
             GLib.idle_add(self.navigate_to, decision.target)
         elif decision.action is Action.EXTERNAL:
-            Gio.AppInfo.launch_default_for_uri(uri)
+            try:
+                Gio.AppInfo.launch_default_for_uri(uri)
+            except (GLib.Error, ValueError):
+                # No handler, or the opener refused: say so; the view still
+                # loads nothing (only a LOAD decision loads).
+                self._show_open_error(uri)
         return decision
+
+    def _show_open_error(self, uri: str) -> None:
+        shown = uri if len(uri) <= 200 else uri[:200] + "\u2026"
+        dialog = Gtk.AlertDialog()
+        dialog.set_message(_("Could not open the link"))
+        dialog.set_detail(_("No application could open this address:\n%s") % shown)
+        dialog.show(self)
 
     def _copy_code_block(self, index: int | None) -> None:
         """Put code block N's plain text on the system clipboard.
