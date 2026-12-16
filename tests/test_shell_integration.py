@@ -230,14 +230,31 @@ def test_bash_completion_is_literal_and_covers_dirs_and_both_extensions(
 
 
 def _parse_desktop_exec(value: str) -> list[str]:
-    """Split an Exec= value the way the Desktop Entry spec says a launcher must."""
-    value = value.replace("\\\\", "\\")  # string-value escape, applied first
+    """Split an Exec= value the way the Desktop Entry spec says a launcher must.
+
+    Two layers, in this order: the string-value escapes (\\s \\n \\t \\r \\\\), then the
+    Exec quoting rules (inside double quotes a backslash escapes one of " ` $ \\).
+    Anything else after a backslash is an error here, not a guess.
+    """
+    layer1 = ""
+    i = 0
+    while i < len(value):
+        if value[i] == "\\":
+            nxt = value[i + 1 : i + 2]
+            assert nxt in ("s", "n", "t", "r", "\\"), f"invalid escape \\{nxt} in {value!r}"
+            layer1 += {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}[nxt]
+            i += 2
+        else:
+            layer1 += value[i]
+            i += 1
     args: list[str] = []
     current, quoted, started, i = "", False, False, 0
-    while i < len(value):
-        char = value[i]
-        if quoted and char == "\\" and i + 1 < len(value):
-            current += value[i + 1]
+    while i < len(layer1):
+        char = layer1[i]
+        if quoted and char == "\\":
+            nxt = layer1[i + 1 : i + 2]
+            assert nxt in ('"', "`", "$", "\\"), f"invalid quoted escape in {layer1!r}"
+            current += nxt
             i += 2
             continue
         if char == '"':
@@ -250,6 +267,7 @@ def _parse_desktop_exec(value: str) -> list[str]:
             current += char
             started = True
         i += 1
+    assert not quoted, f"unterminated quote in {layer1!r}"
     if started or current:
         args.append(current)
     return [a.replace("%%", "%") if a != "%f" else a for a in args]

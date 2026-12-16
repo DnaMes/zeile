@@ -23,14 +23,15 @@ readonly BASH_COMPLETION="$HOME/.local/share/bash-completion/completions/zeile"
 readonly FISH_COMPLETION="$HOME/.config/fish/completions/zeile.fish"
 
 # A value for the Exec= key of a .desktop file: always double-quoted, with ", `, $ and
-# \ escaped, and % doubled (Desktop Entry spec, "The Exec key"). A literal backslash
-# needs four, because the string-value escape rule is applied before the quoting rule.
+# \ escaped, and % doubled (Desktop Entry spec, "The Exec key"). Two layers apply, so
+# each backslash we add is itself doubled: the string-value unescape (\\ -> \) runs
+# before the Exec quoting rule. A literal backslash therefore needs four.
 desktop_exec_quote() {
     local value="$1"
     value="${value//\\/\\\\\\\\}"
-    value="${value//\"/\\\"}"
-    value="${value//\`/\\\`}"
-    value="${value//\$/\\\$}"
+    value="${value//\"/\\\\\"}"
+    value="${value//\`/\\\\\`}"
+    value="${value//\$/\\\\\$}"
     value="${value//%/%%}"
     printf '"%s"' "$value"
 }
