@@ -784,7 +784,7 @@ class Backend(Protocol):
     def print_page(self) -> None: ...
     def choose_save_file(self, name: str, start_dir: Path | None) -> Path | None: ...
     def export_pdf(self, target: Path) -> bool: ...
-    def confirm(self, message: str, detail: str) -> bool: ...
+    def confirm(self, message: str, detail: str, ok_label: str | None = None) -> bool: ...
 
 
 _PRIVACY_BROWSER_ARGUMENTS = (
@@ -876,7 +876,11 @@ class Shell:
         self.file_opener = file_opener
         # The confirmation dialog is a seam: the real one cannot be clicked in CI.
         self.confirm: Callable[[str, str], bool] = lambda m, d: self.backend.confirm(m, d)
+        self.confirm_replace: Callable[[str, str], bool] = lambda m, d: (
+            self.backend.confirm(m, d, _("Replace"))
+        )
         self._confirm_lock = threading.Lock()
+        self._find_gen = 0
         self._headings: list[tuple[int, str, str]] = []
         self._find_open = False
         self._find_text = ""
@@ -937,6 +941,7 @@ class Shell:
             self.images.begin_render()  # tokens of the previous page stop working
         self._find_open = False  # the render below replaces the page, bar and marks
         self._find_text = ""
+        self.find_count = 0
         page, self._code_texts, self._headings = render_page(
             self.path,
             self.settings,
@@ -1006,12 +1011,15 @@ class Shell:
         self.backend.run_js(FIND_JS + f"zeileFind.open({json.dumps(labels)});")
         was_open, self._find_open = self._find_open, True
         if not was_open and self.find_poll_interval > 0:
-            threading.Thread(target=self._find_poll, daemon=True).start()
+            self._find_gen += 1  # an older poller that has not noticed its end yet stops
+            threading.Thread(
+                target=self._find_poll, args=(self._find_gen,), daemon=True
+            ).start()
 
-    def _find_poll(self) -> None:
+    def _find_poll(self, generation: int) -> None:
         """Search while the user types. The page has no event handlers (script is off),
         so the field is read back; the bar's buttons arrive as links instead."""
-        while self._find_open and not self.locked:
+        while self._find_open and not self.locked and generation == self._find_gen:
             time.sleep(self.find_poll_interval)
             try:
                 self.find_step(0, only_if_changed=True)
@@ -1071,7 +1079,13 @@ class Shell:
             if target is None:
                 return False  # cancelled
         if target.suffix.lower() != ".pdf":
+            # The save dialog checked for an overwrite of the name the user typed, not of
+            # this one, so a file that is already here is only replaced after asking.
             target = target.with_name(target.name + ".pdf")
+            if target.exists() and not self.confirm_replace(
+                _("Replace this file?"), safe_display(str(target), 300)
+            ):
+                return False
         try:
             done = self.backend.export_pdf(target)
         except Exception as exc:  # noqa: BLE001 - reported to the user below
@@ -1708,8 +1722,11 @@ def set_outline_macos(
 
 def _on_main_thread(work: Callable[[], Any], timeout: float = 30.0) -> Any:
     """macOS: run `work` on the main (AppKit) thread and wait for its result."""
+    import Foundation  # type: ignore[import-not-found]
     from PyObjCTools import AppHelper  # type: ignore[import-not-found]
 
+    if Foundation.NSThread.isMainThread():
+        return work()  # waiting for ourselves would only run into the timeout
     done = threading.Event()
     box: dict[str, Any] = {}
 
@@ -1729,8 +1746,8 @@ def _on_main_thread(work: Callable[[], Any], timeout: float = 30.0) -> Any:
     return box.get("value")
 
 
-def _mac_confirm_alert(message: str, detail: str) -> Any:
-    """The NSAlert for CONFIRM_OPEN. The first button is the default one: Cancel."""
+def _mac_confirm_alert(message: str, detail: str, ok_label: str | None = None) -> Any:
+    """The NSAlert for a question. The first button is the default one: Cancel."""
     import AppKit  # type: ignore[import-not-found]
 
     alert = AppKit.NSAlert.alloc().init()
@@ -1738,7 +1755,7 @@ def _mac_confirm_alert(message: str, detail: str) -> Any:
     alert.setMessageText_(message)
     alert.setInformativeText_(detail)
     alert.addButtonWithTitle_(_("Cancel"))
-    alert.addButtonWithTitle_(_("Open"))
+    alert.addButtonWithTitle_(ok_label or _("Open"))
     return alert
 
 
@@ -2026,8 +2043,9 @@ class PywebviewBackend:
         target.write_bytes(box["data"])
         return True
 
-    def confirm(self, message: str, detail: str) -> bool:
-        """The native "open this file?" question. Cancel is the default button."""
+    def confirm(self, message: str, detail: str, ok_label: str | None = None) -> bool:
+        """A native OK/Cancel question (open this file? replace this file?). Cancel is the
+        default button; the Windows box takes its button names from the system."""
         if sys.platform == "win32":
             import ctypes
 
@@ -2045,7 +2063,7 @@ class PywebviewBackend:
             import AppKit  # type: ignore[import-not-found]
 
             answer = _on_main_thread(
-                lambda: _mac_confirm_alert(message, detail).runModal(), 3600
+                lambda: _mac_confirm_alert(message, detail, ok_label).runModal(), 3600
             )
             return answer == AppKit.NSAlertSecondButtonReturn
         return False

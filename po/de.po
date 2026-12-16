@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: zeile 0.2.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 12:33+0100\n"
+"POT-Creation-Date: 2026-12-16 12:58+0100\n"
 "PO-Revision-Date: 2026-09-10 19:38+0200\n"
 "Last-Translator: erdlabs\n"
 "Language-Team: none\n"
@@ -224,11 +224,11 @@ msgstr "PDF exportieren…"
 msgid "Print"
 msgstr "Drucken"
 
-#: zeile_desktop.py:137 zeile_desktop.py:1002 zeile.py:1185
+#: zeile_desktop.py:137 zeile_desktop.py:1009 zeile.py:1185
 msgid "Close"
 msgstr "Schließen"
 
-#: zeile_desktop.py:141 zeile_desktop.py:999 zeile.py:1187
+#: zeile_desktop.py:141 zeile_desktop.py:1006 zeile.py:1187
 msgid "Find"
 msgstr "Suchen"
 
@@ -280,12 +280,12 @@ msgstr "Zurück"
 msgid "Forward"
 msgstr "Vorwärts"
 
-#: zeile_desktop.py:167 zeile_desktop.py:1633 zeile_desktop.py:1669
-#: zeile_desktop.py:1824 zeile_desktop.py:1845 zeile.py:1189
+#: zeile_desktop.py:167 zeile_desktop.py:1673 zeile_desktop.py:1709
+#: zeile_desktop.py:1867 zeile_desktop.py:1888 zeile.py:1189
 msgid "Outline"
 msgstr "Gliederung"
 
-#: zeile_desktop.py:167 zeile_desktop.py:1646 zeile_desktop.py:1674
+#: zeile_desktop.py:167 zeile_desktop.py:1686 zeile_desktop.py:1714
 #: zeile.py:988
 msgid "No headings found"
 msgstr "Keine Überschriften vorhanden"
@@ -314,63 +314,71 @@ msgstr "Lesebreite"
 msgid "Help"
 msgstr "Hilfe"
 
-#: zeile_desktop.py:197 zeile_desktop.py:1192 zeile.py:1202 zeile.py:1216
+#: zeile_desktop.py:197 zeile_desktop.py:1222 zeile.py:1202 zeile.py:1216
 msgid "Keyboard shortcuts"
 msgstr "Tastenkürzel"
 
-#: zeile_desktop.py:198 zeile_desktop.py:1196 zeile.py:440 zeile.py:441
+#: zeile_desktop.py:198 zeile_desktop.py:1226 zeile.py:440 zeile.py:441
 #: zeile.py:1050
 msgid "About zeile"
 msgstr "Über zeile"
 
-#: zeile_desktop.py:1000
+#: zeile_desktop.py:880
+msgid "Replace"
+msgstr "Ersetzen"
+
+#: zeile_desktop.py:1007
 msgid "Previous match"
 msgstr "Vorheriger Treffer"
 
-#: zeile_desktop.py:1001
+#: zeile_desktop.py:1008
 msgid "Next match"
 msgstr "Nächster Treffer"
 
-#: zeile_desktop.py:1024 zeile_desktop.py:2317 zeile.py:930
+#: zeile_desktop.py:1047 zeile_desktop.py:2369 zeile.py:930
 #, python-format
 msgid "%d match"
 msgid_plural "%d matches"
 msgstr[0] "%d Treffer"
 msgstr[1] "%d Treffer"
 
-#: zeile_desktop.py:1026 zeile.py:928
+#: zeile_desktop.py:1049 zeile.py:928
 msgid "No matches"
 msgstr "Keine Treffer"
 
-#: zeile_desktop.py:1065 zeile.py:427 zeile.py:1131
+#: zeile_desktop.py:1086
+msgid "Replace this file?"
+msgstr "Diese Datei ersetzen?"
+
+#: zeile_desktop.py:1095 zeile.py:427 zeile.py:1131
 msgid "Export PDF"
 msgstr "PDF exportieren"
 
-#: zeile_desktop.py:1065
+#: zeile_desktop.py:1095
 msgid "Could not export the PDF"
 msgstr "Das PDF konnte nicht exportiert werden"
 
-#: zeile_desktop.py:1079 zeile_desktop.py:2401 zeile.py:826
+#: zeile_desktop.py:1109 zeile_desktop.py:2461 zeile.py:826
 msgid "Open this file with another application?"
 msgstr "Diese Datei mit einer anderen Anwendung öffnen?"
 
-#: zeile_desktop.py:1198 zeile.py:1092
+#: zeile_desktop.py:1228 zeile.py:1092
 msgid "A small, fast, read-only markdown viewer."
 msgstr "Ein kleiner, schneller, schreibgeschützter Markdown-Betrachter."
 
-#: zeile_desktop.py:1200 zeile.py:1111
+#: zeile_desktop.py:1230 zeile.py:1111
 msgid "GNU General Public License, version 3"
 msgstr "GNU General Public License, Version 3"
 
-#: zeile_desktop.py:1241
+#: zeile_desktop.py:1271
 msgid "Minimal markdown viewer."
 msgstr "Minimaler Markdown-Betrachter."
 
-#: zeile_desktop.py:1248 zeile.py:1442
+#: zeile_desktop.py:1278 zeile.py:1442
 msgid "markdown file to display (omit to pick one in a dialog)"
 msgstr "Anzuzeigende Markdown-Datei (ohne Angabe erscheint ein Auswahldialog)"
 
-#: zeile_desktop.py:1254 zeile.py:1448
+#: zeile_desktop.py:1284 zeile.py:1448
 msgid ""
 "render ```mermaid fences via mmdc (mermaid-cli); off by default so the base "
 "install needs no Node.js"
@@ -378,23 +386,23 @@ msgstr ""
 "```mermaid-Blöcke über mmdc (mermaid-cli) rendern; standardmäßig aus, damit "
 "die Basisinstallation kein Node.js benötigt"
 
-#: zeile_desktop.py:1714 zeile_desktop.py:1861 zeile.py:828
+#: zeile_desktop.py:1757 zeile_desktop.py:1906 zeile.py:828
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: zeile_desktop.py:1715 zeile.py:828
+#: zeile_desktop.py:1758 zeile.py:828
 msgid "Open"
 msgstr "Öffnen"
 
-#: zeile_desktop.py:1890
+#: zeile_desktop.py:1937
 msgid "Markdown files"
 msgstr "Markdown-Dateien"
 
-#: zeile_desktop.py:1891
+#: zeile_desktop.py:1938
 msgid "All files"
 msgstr "Alle Dateien"
 
-#: zeile_desktop.py:1903
+#: zeile_desktop.py:1950
 msgid "PDF files"
 msgstr "PDF-Dateien"
 

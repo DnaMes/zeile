@@ -307,8 +307,10 @@ sits behind the operating system's web view:
   else (fail closed).
 - **Every navigation the shell did not start itself is cancelled** and routed through
   `view.decide()`; only `http`, `https` and `mailto` links reach the system browser, a `file:` or
-  Windows-path link never does. Local images are inlined as `data:` URIs by Python, so the web view
-  gets no file access.
+  Windows-path link never does. Local images next to or below the document get no file access in the web view either:
+  on macOS Python inlines them as `data:` URIs, on Windows (WebView2 refuses pages over 2 MB)
+  the shell answers a private `https://zeile.invalid/img/<token>` address, with tokens minted per
+  render for the validated files, and the engine answers every other request with 403.
 - **CI checks the invariant on real machines.** `python zeile_desktop.py --self-test` opens the
   window on the Windows and macOS runners, loads a document with a `<script>` and a remote
   `<img>` against a loopback server that counts requests, and fails unless no script ran and the

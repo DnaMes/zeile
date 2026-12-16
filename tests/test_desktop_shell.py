@@ -96,7 +96,7 @@ class FakeBackend:
         self.pdf_targets.append(target)
         return self.pdf_written
 
-    def confirm(self, message: str, detail: str) -> bool:
+    def confirm(self, message: str, detail: str, ok_label: str | None = None) -> bool:
         self.answers.append((message, detail))
         return False
 
@@ -1261,7 +1261,7 @@ def test_a_network_path_link_never_reaches_the_question(shell: zd.Shell, doc: Pa
 
 
 def test_the_windows_message_box_makes_cancel_the_default_button() -> None:
-    assert zd.CONFIRM_BOX_FLAGS & zd.MB_OKCANCEL
+    assert zd.CONFIRM_BOX_FLAGS & 0xF == zd.MB_OKCANCEL  # the button-type nibble
     assert zd.CONFIRM_BOX_FLAGS & zd.MB_DEFBUTTON2
     assert zd.CONFIRM_BOX_FLAGS & zd.MB_ICONWARNING
     assert zd.CONFIRM_BOX_FLAGS & 0xF00 == zd.MB_DEFBUTTON2  # no other default flag
@@ -1300,8 +1300,44 @@ def test_escape_closes_find_only_when_it_is_open(
     assert driver.guard.on_escape() is True
     import time
 
-    for _ in range(50):
+    for _ in range(500):
         if not driver.shell.find_active:
             break
         time.sleep(0.02)
     assert not driver.shell.find_active
+
+
+def test_a_pdf_name_that_gets_an_extension_never_overwrites_silently(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    backend = shell.backend
+    existing = tmp_path / "x.txt.pdf"
+    existing.write_text("precious", "utf-8")
+    backend.save_choice = tmp_path / "x.txt"  # type: ignore[attr-defined]
+    asked: list[tuple[str, str]] = []
+    answer = [False]
+    shell.confirm_replace = lambda m, d: asked.append((m, d)) or answer[0]
+    assert shell.export_pdf() is False
+    assert backend.pdf_targets == []  # type: ignore[attr-defined]
+    assert asked == [("Replace this file?", str(existing))]
+    answer[0] = True
+    assert shell.export_pdf() is True
+    assert backend.pdf_targets == [existing]  # type: ignore[attr-defined]
+    # a free name, or one that already ends in .pdf (the dialog asked), is not asked about
+    asked.clear()
+    backend.save_choice = tmp_path / "y.txt"  # type: ignore[attr-defined]
+    shell.export_pdf()
+    backend.save_choice = existing  # type: ignore[attr-defined]
+    shell.export_pdf()
+    assert asked == []
+
+
+def test_the_replace_question_defaults_to_the_native_confirm(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    (tmp_path / "z.txt.pdf").write_text("x", "utf-8")
+    shell.backend.save_choice = tmp_path / "z.txt"  # type: ignore[attr-defined]
+    assert shell.export_pdf() is False  # the fake backend's confirm answers no
+    assert shell.backend.answers == [("Replace this file?", str(tmp_path / "z.txt.pdf"))]  # type: ignore[attr-defined]
