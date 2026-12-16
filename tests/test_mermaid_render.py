@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -217,3 +218,88 @@ exit 0
     with pytest.raises(MermaidRenderError) as ei:
         render_svg("graph TD; A-->B;", dark=False)
     assert ei.value.kind == "oversized"
+
+
+_WRITE_SVG = """
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; continue; fi
+  shift
+done
+"""
+
+
+def _alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
+@posix_shell_only
+def test_mmdc_runs_in_its_private_temp_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A planted puppeteer config in the inherited cwd must never be picked up."""
+    _install_fake_mmdc(
+        tmp_path,
+        monkeypatch,
+        _WRITE_SVG + 'printf "<svg><text>%s</text></svg>" "$PWD" > "$out"\n',
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    svg = render_svg("graph TD; A-->B;", dark=False)
+    assert "zeile-mermaid-" in svg
+    assert str(elsewhere) not in svg
+
+
+@posix_shell_only
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")
+def test_timeout_kills_the_whole_process_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid_file = tmp_path / "child.pid"
+    _install_fake_mmdc(tmp_path, monkeypatch, f'sleep 10 &\necho $! > "{pid_file}"\nwait\n')
+    with pytest.raises(MermaidRenderError) as ei:
+        render_svg("graph TD; A-->B;", dark=False, timeout=0.5)
+    assert ei.value.kind == "timeout"
+    child = int(pid_file.read_text())
+    deadline = time.monotonic() + 3
+    while _alive(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(child), "the helper process outlived the timeout"
+
+
+@posix_shell_only
+def test_failures_are_cached_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    counter = tmp_path / "calls"
+    _install_fake_mmdc(
+        tmp_path, monkeypatch, f'echo x >> "{counter}"\necho broken >&2\nexit 1\n'
+    )
+    for _ in range(3):
+        with pytest.raises(MermaidRenderError) as ei:
+            render_svg("graph TD; A-->B;", dark=False)
+        assert ei.value.kind == "failed"
+        assert "broken" in ei.value.detail
+    assert len(counter.read_text().split()) == 1
+
+
+@posix_shell_only
+def test_the_cache_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    counter = tmp_path / "calls"
+    _install_fake_mmdc(
+        tmp_path,
+        monkeypatch,
+        _WRITE_SVG + f'echo x >> "{counter}"\nprintf "<svg><g/></svg>" > "$out"\n',
+    )
+    monkeypatch.setattr(mermaid_render, "_CACHE_MAX", 3)
+    for i in range(10):
+        render_svg(f"graph TD; A-->B{i};", dark=False)
+    assert len(mermaid_render._cache) <= 3
+    calls = len(counter.read_text().split())
+    render_svg("graph TD; A-->B9;", dark=False)  # newest: still cached
+    assert len(counter.read_text().split()) == calls
+    render_svg("graph TD; A-->B0;", dark=False)  # oldest: evicted, rendered again
+    assert len(counter.read_text().split()) == calls + 1

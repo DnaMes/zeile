@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 10:24+0100\n"
+"POT-Creation-Date: 2026-12-16 10:28+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -54,6 +54,11 @@ msgstr ""
 
 #: mermaid_render.py
 msgid "Mermaid render failed:"
+msgstr ""
+
+#: mermaid_render.py
+#, python-format
+msgid "Mermaid diagram not rendered: a document renders at most %d diagrams."
 msgstr ""
 
 #: preferences.py

@@ -154,8 +154,11 @@ one `Alt+Left` away.
 - Mermaid diagrams: fenced ` ```mermaid ` blocks render as real
   diagrams, opt-in via `--enable-mermaid`. Pre-rendered to static SVG by the
   `mmdc` CLI (`@mermaid-js/mermaid-cli`) at render time, cached by content
-  hash, so the document view itself never runs a live JS diagram renderer —
-  off by default so the base install needs no Node.js.
+  hash (failures too, in a bounded cache), so the document view itself never
+  runs a live JS diagram renderer — off by default so the base install needs
+  no Node.js. At most 20 diagrams per document are rendered; further ones
+  show their source with a note. `mmdc` runs in a private temporary
+  directory and is killed together with its helper processes after 30 seconds.
 - Symlinks resolved: the window shows the name you opened, but watches the
   real target — monitoring a symlink itself never reports edits to its target
 

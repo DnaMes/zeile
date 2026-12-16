@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: zeile 0.2.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 10:24+0100\n"
+"POT-Creation-Date: 2026-12-16 10:28+0100\n"
 "PO-Revision-Date: 2026-09-10 19:38+0200\n"
 "Last-Translator: erdlabs\n"
 "Language-Team: none\n"
@@ -56,6 +56,11 @@ msgstr "Mermaid-Rendering lieferte eine zu große Ausgabe."
 #: mermaid_render.py
 msgid "Mermaid render failed:"
 msgstr "Mermaid-Rendering fehlgeschlagen:"
+
+#: mermaid_render.py
+#, python-format
+msgid "Mermaid diagram not rendered: a document renders at most %d diagrams."
+msgstr "Mermaid-Diagramm nicht gerendert: Ein Dokument rendert höchstens %d Diagramme."
 
 #: preferences.py
 msgid "Auto (system)"

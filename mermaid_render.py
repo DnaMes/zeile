@@ -16,10 +16,13 @@ import gettext
 import hashlib
 import html
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+from collections import OrderedDict
 from pathlib import Path
 
 # Same domain as zeile.py; local fallback avoids importing zeile (circular).
@@ -59,6 +62,9 @@ _ON_ATTR_RE = re.compile(r'\s+on[a-zA-Z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)')
 
 RENDER_TIMEOUT_SEC = 30.0
 MAX_SVG_CHARS = 1_000_000
+# A document may hold any number of fences and each render can take seconds, so a
+# hostile or merely huge file must not queue hundreds of mmdc runs on the UI thread.
+MAX_DIAGRAMS_PER_DOCUMENT = 20
 
 
 def _strip_script_vectors(svg: str) -> str:
@@ -66,7 +72,48 @@ def _strip_script_vectors(svg: str) -> str:
     return _ON_ATTR_RE.sub("", svg)
 
 
-_cache: dict[str, str] = {}
+# Least recently used first. A hit is the SVG string; a remembered failure is the
+# (kind, detail) of its MermaidRenderError, so a broken or timing-out diagram is
+# not retried on every debounced reload.
+_CACHE_MAX = 64
+_cache: OrderedDict[str, str | tuple[str, str]] = OrderedDict()
+
+
+def _remember(key: str, value: str | tuple[str, str]) -> None:
+    _cache[key] = value
+    _cache.move_to_end(key)
+    while len(_cache) > _CACHE_MAX:
+        _cache.popitem(last=False)
+
+
+def _run_mmdc(argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess:
+    """Run mmdc in `cwd` as its own session; on timeout kill its whole process group.
+
+    mmdc starts a headless Chromium through Puppeteer. Killing only the mmdc
+    process on a timeout would leave the browser (and its pipes) running, and
+    the inherited working directory would let a hostile folder plant a puppeteer
+    config next to the document.
+    """
+    proc = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:  # Windows has no process groups here
+                proc.kill()
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise subprocess.TimeoutExpired(argv, timeout, stderr=exc.stderr) from None
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 
 class MermaidRenderError(RuntimeError):
@@ -100,6 +147,8 @@ def error_html(kind: str, *, detail: str = "", source: str = "") -> str:
         "empty": _("Mermaid render produced empty output."),
         "oversized": _("Mermaid render produced oversized output."),
         "failed": _("Mermaid render failed:"),
+        "limit": _("Mermaid diagram not rendered: a document renders at most %d diagrams.")
+        % MAX_DIAGRAMS_PER_DOCUMENT,
         "oserror": _("Mermaid render failed:"),
     }
     title = titles.get(kind, _("Mermaid render failed:"))
@@ -124,11 +173,16 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
 
     Cached by (source, theme) so an unchanged diagram isn't re-shelled-out to
     on every debounced reload. Raises MermaidRenderError (or MermaidUnavailable)
-    on any mmdc failure; never leaves an uncaught subprocess/OS error.
+    on any mmdc failure; never leaves an uncaught subprocess/OS error. A failed
+    render is remembered like a successful one (a missing mmdc is not: installing
+    it fixes that without a restart).
     """
     key = hashlib.sha256(f"{dark}\0{source}".encode()).hexdigest()
     cached = _cache.get(key)
     if cached is not None:
+        _cache.move_to_end(key)
+        if isinstance(cached, tuple):
+            raise MermaidRenderError(*cached)
         return cached
 
     if not available():
@@ -143,7 +197,7 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
             in_path.write_text(source, encoding="utf-8")
             config_path.write_text(_MERMAID_CONFIG, encoding="utf-8")
             try:
-                result = subprocess.run(
+                result = _run_mmdc(
                     [
                         "mmdc",
                         "-i",
@@ -157,9 +211,8 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
                         "-t",
                         "dark" if dark else "default",
                     ],
-                    check=False,
-                    capture_output=True,
-                    timeout=timeout,
+                    tmp,
+                    timeout,
                 )
             except subprocess.TimeoutExpired as exc:
                 raise MermaidRenderError("timeout", _decode(exc.stderr)) from None
@@ -186,10 +239,11 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
             if len(svg) > MAX_SVG_CHARS:
                 raise MermaidRenderError("oversized")
             svg = _strip_script_vectors(svg)
-    except MermaidRenderError:
+    except MermaidRenderError as exc:
+        _remember(key, (exc.kind, exc.detail))
         raise
     except OSError as exc:
         raise MermaidRenderError("oserror", str(exc)) from None
 
-    _cache[key] = svg
+    _remember(key, svg)
     return svg

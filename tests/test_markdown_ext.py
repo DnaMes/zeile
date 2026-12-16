@@ -249,3 +249,22 @@ def test_regular_blockquote_untouched():
     assert "<blockquote>" in out
     assert "admonition" not in out
     assert "regular quote." in out
+
+
+def test_diagrams_past_the_per_document_limit_are_not_rendered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered: list[str] = []
+
+    def fake_render(source: str, *, dark: bool) -> str:
+        rendered.append(source)
+        return "<svg></svg>"
+
+    monkeypatch.setattr(mermaid_render, "render_svg", fake_render)
+    monkeypatch.setattr(mermaid_render, "MAX_DIAGRAMS_PER_DOCUMENT", 3)
+    doc = "".join(f"```mermaid\ngraph TD; A-->N{i};\n```\n\n" for i in range(5))
+    out = render(doc, enable_mermaid=True)
+    assert len(rendered) == 3
+    assert out.count("mermaid-diagram") == 3
+    assert out.count("mermaid-error") == 2
+    assert "graph TD; A--&gt;N4;" in out  # the source stays readable

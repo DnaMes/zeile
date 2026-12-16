@@ -64,9 +64,11 @@ class MermaidPreprocessor(Preprocessor):
         self.dark = dark
         # nonce -> rendered HTML for this run, consumed by MermaidExtension.resolve()
         self.pending: dict[str, str] = {}
+        self.rendered = 0  # diagrams sent to mmdc (or its cache) in this run
 
     def run(self, lines: list[str]) -> list[str]:
         self.pending.clear()
+        self.rendered = 0
         text = "\n".join(lines)
         text = FENCE_RE.sub(self._replace, text)
         return text.split("\n")
@@ -80,6 +82,9 @@ class MermaidPreprocessor(Preprocessor):
     def _render(self, source: str) -> str:
         if not self.enable_mermaid:
             return f"<pre class='mermaid-disabled'>{html.escape(source)}</pre>"
+        if self.rendered >= mermaid_render.MAX_DIAGRAMS_PER_DOCUMENT:
+            return mermaid_render.error_html("limit", source=source)
+        self.rendered += 1
         try:
             svg = mermaid_render.render_svg(source, dark=self.dark)
         except mermaid_render.MermaidRenderError as exc:
