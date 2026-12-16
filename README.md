@@ -228,9 +228,13 @@ API, not assumed:
   runs a headless Chromium, is the one external process and is not network-isolated
   by zeile). The WebView uses an ephemeral `NetworkSession` (no
   persisted cookies or cache), and a navigation-policy handler only allows
-  `file://` links under the open document's own directory — anything else
-  (`http(s)`, or a `file://` path outside that tree) is handed to your
-  system's default opener instead of being loaded in this window.
+  `file://` links under the open document's own directory. A clicked
+  `http`, `https` or `mailto` link is handed to your system's default opener
+  instead of being loaded in this window; every other scheme (`ssh:`, `smb:`,
+  `steam:`, ...) is ignored. A link to a local file that is neither markdown
+  nor an image (a script, a desktop entry, an HTML or office file) opens in
+  another application only after you confirm it in a dialog that shows the file
+  name. If the policy cannot decide, the navigation is refused.
 - **No persistent storage** — HTML5 local storage and the HTML5 database are
   both off, so a `.md` file can't plant an identifier that survives across
   opens.

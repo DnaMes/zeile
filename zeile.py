@@ -770,11 +770,11 @@ class Viewer(Gtk.ApplicationWindow):
         The policy itself is view.decide(): only file:// navigation under the open
         document's directory loads in the view, a local .md/.markdown link re-enters
         our own renderer via navigate_to() (WebKit would dump the raw source with no
-        way back), and everything else -- other local files such as .html or .svg
-        (they would bypass the CSP), http(s), any other scheme, a path outside the
-        document's tree -- goes to the system's default opener. With the ephemeral
-        session in the backend, this is what makes "no network access" true rather
-        than aspirational.
+        way back). http, https and mailto links go to the system's default opener;
+        any other local file (.html or .svg would bypass the CSP, a script or a
+        desktop entry would run something) opens only after a confirmation dialog;
+        every other scheme is ignored. With the ephemeral session in the backend,
+        this is what makes "no network access" true rather than aspirational.
         """
         decision = decide(uri, self.path)
         if decision.action is Action.COPY:
@@ -787,13 +787,18 @@ class Viewer(Gtk.ApplicationWindow):
             # to break ("check this first" in the security notes).
             GLib.idle_add(self.navigate_to, decision.target)
         elif decision.action is Action.EXTERNAL:
-            try:
-                Gio.AppInfo.launch_default_for_uri(uri)
-            except (GLib.Error, ValueError):
-                # No handler, or the opener refused: say so; the view still
-                # loads nothing (only a LOAD decision loads).
-                self._show_open_error(uri)
+            self._open_externally(uri)
+        elif decision.action is Action.CONFIRM_OPEN:
+            self._confirm_open_file(decision.target)
         return decision
+
+    def _open_externally(self, uri: str) -> None:
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri)
+        except (GLib.Error, ValueError):
+            # No handler, or the opener refused: say so; the view still loads
+            # nothing (only a LOAD decision loads).
+            self._show_open_error(uri)
 
     def _show_open_error(self, uri: str) -> None:
         shown = uri if len(uri) <= 200 else uri[:200] + "\u2026"
@@ -801,6 +806,35 @@ class Viewer(Gtk.ApplicationWindow):
         dialog.set_message(_("Could not open the link"))
         dialog.set_detail(_("No application could open this address:\n%s") % shown)
         dialog.show(self)
+
+    def _confirm_open_file(self, target: Path | None) -> None:
+        """Ask before a clicked link opens a local file in another application.
+
+        A document is untrusted: a link to a script, a desktop entry or an
+        office file must never launch silently. Cancel is the default answer.
+        """
+        if target is None:
+            return
+        name = "".join(c if c.isprintable() else "\ufffd" for c in target.name)
+        if len(name) > 120:
+            name = name[:120] + "\u2026"
+        dialog = Gtk.AlertDialog()
+        dialog.set_message(_("Open this file with another application?"))
+        dialog.set_detail(name)
+        dialog.set_buttons([_("Cancel"), _("Open")])
+        dialog.set_cancel_button(0)
+        dialog.set_default_button(0)
+        dialog.choose(self, None, self._on_open_confirmed, target)
+
+    def _on_open_confirmed(
+        self, dialog: Gtk.AlertDialog, result: Gio.AsyncResult, target: Path
+    ) -> None:
+        try:
+            answer = dialog.choose_finish(result)
+        except GLib.Error:
+            return  # dismissed with Escape or by closing the window
+        if answer == 1:
+            self._open_externally(target.as_uri())
 
     def _copy_code_block(self, index: int | None) -> None:
         """Put code block N's plain text on the system clipboard.

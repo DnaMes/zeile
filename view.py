@@ -31,17 +31,21 @@ class Action(Enum):
     LOAD = "load"  # let the view load it (the document itself, a local image)
     NAVIGATE = "navigate"  # another .md file: re-render it in the same window
     COPY = "copy"  # a code-block copy button
-    EXTERNAL = "external"  # hand it to the system opener; the view loads nothing
+    EXTERNAL = "external"  # http, https, mailto: the system opener; the view loads nothing
+    CONFIRM_OPEN = "confirm-open"  # a local file: ask first, then the system opener
     IGNORE = "ignore"  # do nothing at all (unparsable, unsafe or unsupported)
 
 
 @dataclass(frozen=True)
 class Decision:
     action: Action
-    target: Path | None = None  # NAVIGATE: the file to open
+    target: Path | None = None  # NAVIGATE, CONFIRM_OPEN: the file
     copy_index: int | None = None  # COPY: the code block
 
 
+# The only schemes a clicked link may hand to the system's opener. Anything else
+# (ssh:, smb:, vnc:, steam:, ... whatever the desktop has a handler for) is ignored.
+_OPENER_SCHEMES = frozenset({"http", "https", "mailto"})
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -50,7 +54,9 @@ def decide(uri: str, document: Path) -> Decision:
 
     Only file:// URIs under the document's directory ever load in the view; a
     local markdown link re-enters our renderer (loading it directly would show the
-    raw source with no way back); everything else is external. It fails closed:
+    raw source with no way back); only http, https and mailto reach the system
+    opener; any other local file is CONFIRM_OPEN (the shell asks before opening);
+    every other scheme is IGNORE. It fails closed:
     a URI that cannot be parsed or resolved (a NUL byte, a malformed host) is
     IGNORE, never an exception, because a backend whose handler raises may fall
     back to loading the URI.
@@ -76,7 +82,10 @@ def _decide(uri: str, document: Path) -> Decision:
             return Decision(Action.NAVIGATE, target=target)
         if action == "load":
             return Decision(Action.LOAD)
-    return Decision(Action.EXTERNAL)
+        return Decision(Action.CONFIRM_OPEN, target=target)
+    if scheme in _OPENER_SCHEMES and (scheme == "mailto" or parsed.hostname):
+        return Decision(Action.EXTERNAL)
+    return Decision(Action.IGNORE)
 
 
 class DocumentView(Protocol):

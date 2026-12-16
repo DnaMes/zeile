@@ -8,6 +8,7 @@ every failure path has to end in an explicit ignore().
 
 from __future__ import annotations
 
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,6 +45,16 @@ def _gi_modules():
     except (ValueError, ImportError):
         pytest.skip("GTK4/WebKitGTK 6.0 bindings not available")
     return GLib, Gio, WebKit
+
+
+def _fake_shell(zeile, **attrs):
+    """A stand-in for a Viewer: the real methods bound to a plain namespace, so the
+    link handling runs without a display or a WebKit view."""
+    fake = SimpleNamespace(**attrs)
+    for name in ("_open_externally", "_on_open_confirmed"):
+        if name not in attrs:
+            setattr(fake, name, types.MethodType(getattr(zeile.Viewer, name), fake))
+    return fake
 
 
 class _Decision:
@@ -91,10 +102,91 @@ def test_shell_survives_an_opener_failure(
 
     monkeypatch.setattr(Gio.AppInfo, "launch_default_for_uri", refuse)
     shown: list[str] = []
-    fake = SimpleNamespace(
-        path=doc, _show_open_error=lambda uri: shown.append(uri), user_navigation=False
-    )
+    fake = _fake_shell(zeile, path=doc, _show_open_error=lambda uri: shown.append(uri))
     uri = "https://example.com/"
     decision = zeile.Viewer._on_navigation(fake, uri)
     assert decision.action is not Action.LOAD
     assert shown == [uri]
+
+
+def _shell_fake(zeile, doc: Path, confirmed: list[Path]):
+    return _fake_shell(
+        zeile,
+        path=doc,
+        _show_open_error=lambda uri: None,
+        _confirm_open_file=lambda target: confirmed.append(target),
+    )
+
+
+def test_shell_opens_only_web_and_mail_links_without_asking(
+    doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _GLib, Gio, _WebKit = _gi_modules()
+    import zeile
+
+    launched: list[str] = []
+    confirmed: list[Path] = []
+    monkeypatch.setattr(
+        Gio.AppInfo, "launch_default_for_uri", lambda uri: launched.append(uri) or True
+    )
+    fake = _shell_fake(zeile, doc, confirmed)
+    for uri in ("https://example.com/", "mailto:a@b.c"):
+        zeile.Viewer._on_navigation(fake, uri)
+    for uri in ("ssh://host/", "javascript:alert(1)", "smb://h/s", "file://otherhost/x"):
+        assert zeile.Viewer._on_navigation(fake, uri).action is Action.IGNORE
+    assert launched == ["https://example.com/", "mailto:a@b.c"]
+    assert confirmed == []
+
+
+def test_shell_asks_before_opening_a_local_file(
+    doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _GLib, Gio, _WebKit = _gi_modules()
+    import zeile
+
+    launched: list[str] = []
+    confirmed: list[Path] = []
+    monkeypatch.setattr(
+        Gio.AppInfo, "launch_default_for_uri", lambda uri: launched.append(uri) or True
+    )
+    target = doc.parent / "run.sh"
+    decision = zeile.Viewer._on_navigation(
+        _shell_fake(zeile, doc, confirmed), target.as_uri()
+    )
+    assert decision.action is Action.CONFIRM_OPEN
+    assert launched == []
+    assert confirmed == [target.resolve()]
+
+
+class _Dialog:
+    def __init__(self, answer: int) -> None:
+        self.answer = answer
+
+    def choose_finish(self, _result):
+        return self.answer
+
+
+@pytest.mark.parametrize("answer, opened", [(1, True), (0, False), (None, False)])
+def test_only_the_open_button_opens_the_file(
+    doc: Path, monkeypatch: pytest.MonkeyPatch, answer: int | None, opened: bool
+) -> None:
+    GLib, Gio, _WebKit = _gi_modules()
+    import zeile
+
+    launched: list[str] = []
+    monkeypatch.setattr(
+        Gio.AppInfo, "launch_default_for_uri", lambda uri: launched.append(uri) or True
+    )
+    if answer is None:
+
+        class _Dismissed(_Dialog):
+            def choose_finish(self, _result):
+                raise GLib.Error("dismissed")  # what Gtk does on Esc or close
+
+        dialog = _Dismissed(0)
+    else:
+        dialog = _Dialog(answer)
+    fake = _fake_shell(zeile, _show_open_error=lambda uri: None)
+    target = doc.parent / "run.sh"
+    zeile.Viewer._on_open_confirmed(fake, dialog, None, target)
+    assert launched == ([target.as_uri()] if opened else [])

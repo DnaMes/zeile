@@ -38,21 +38,50 @@ def test_other_markdown_navigates_with_its_resolved_path(doc: Path) -> None:
     [
         "https://example.com/",
         "http://example.com/a.md",
-        "javascript:alert(1)",
+        "HTTPS://example.com/",
         "mailto:a@b.c",
-        "file://otherhost/etc/passwd",
-        "file:///etc/passwd",
-        "file:///tmp/../etc/passwd",
-        "",
     ],
 )
-def test_everything_else_is_external(doc: Path, uri: str) -> None:
+def test_web_and_mail_links_go_to_the_system_opener(doc: Path, uri: str) -> None:
     assert decide(uri, doc).action is Action.EXTERNAL
 
 
-def test_local_html_and_svg_never_load(doc: Path) -> None:
-    for name in ("x.html", "x.svg"):
-        assert decide((doc.parent / name).as_uri(), doc).action is Action.EXTERNAL
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "javascript:alert(1)",
+        "data:text/html,<b>x</b>",
+        "ftp://example.com/a",
+        "ssh://host/",
+        "vnc://host/",
+        "smb://host/share",
+        "x-scheme-handler://anything",
+        "tel:+491234",
+        "sms:+491234",
+        "steam://run/10",
+        "file://otherhost/etc/passwd",
+        "https:///nohost",
+        "",
+    ],
+)
+def test_every_other_scheme_is_ignored(doc: Path, uri: str) -> None:
+    assert decide(uri, doc).action is Action.IGNORE
+
+
+@pytest.mark.parametrize(
+    "path", ["/etc/passwd", "/tmp/../etc/passwd", "/tmp/run.sh", "/usr/bin/env"]
+)
+def test_local_files_outside_the_viewer_need_confirmation(doc: Path, path: str) -> None:
+    decision = decide(Path(path).as_uri(), doc)
+    assert decision.action is Action.CONFIRM_OPEN
+    assert decision.target == Path(path).resolve()
+
+
+def test_local_non_markdown_non_image_target_needs_confirmation(doc: Path) -> None:
+    for name in ("x.html", "x.svg", "x.pdf", "run.sh", "x.desktop", "noext"):
+        decision = decide((doc.parent / name).as_uri(), doc)
+        assert decision.action is Action.CONFIRM_OPEN, name
+        assert decision.target == (doc.parent / name).resolve()
 
 
 def test_copy_links(doc: Path) -> None:

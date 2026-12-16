@@ -29,9 +29,12 @@ grep -nE 'curl|wget|requests\.|urllib|http\.client|socket\.' zeile.py markdown_e
 ```
 
 Without `--enable-mermaid` (see below for that opt-in), the one place network
-activity is even possible is a link a document contains and you deliberately click: it opens in your system's default web
-browser (`Gio.AppInfo.launch_default_for_uri`), a separate process zeile
-does not control or observe. The document view itself never makes a network
+activity is even possible is an `http`, `https` or `mailto` link a document contains and you
+deliberately click: it opens in your system's default browser or mail client
+(`Gio.AppInfo.launch_default_for_uri`), a separate process zeile does not
+control or observe. Links with any other scheme are ignored, and a link to a local
+file that is not markdown or an image opens only after you confirm it in a
+dialog. The document view itself never makes a network
 request — it runs on an ephemeral `WebKit.NetworkSession` and a
 navigation-policy handler that refuses to load anything but a local file
 under the open document's own directory. See `README.md`'s Security section
