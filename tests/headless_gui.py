@@ -840,6 +840,14 @@ def run() -> None:
 
                     # 10. TOC stats & filtering
                     win._populate_toc()
+                    # The word count is computed on a worker thread (#40); let the
+                    # main loop deliver it.
+                    ctx = GLib.MainContext.default()
+                    deadline = time.monotonic() + 5
+                    while win._doc_stats is None and time.monotonic() < deadline:
+                        ctx.iteration(False)
+                        time.sleep(0.01)
+                    win._populate_toc()  # the popover is closed: refresh by hand
                     stats_text = win.toc_stats_label.get_text()
                     has_stats = "words" in stats_text and "min read" in stats_text
                     win.toc_filter_entry.set_text("Head")

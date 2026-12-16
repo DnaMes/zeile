@@ -23,6 +23,12 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - On macOS, ranking English above German in the system languages now keeps zeile in English (#46).
 - Exporting a PDF closes the search bar first, and asks before replacing a file that appeared
   while the PDF was being made (#46).
+- A huge or oddly shaped markdown file no longer freezes the window (#40). The file is read once and
+  rendered on a background thread; the window stays usable and shows "Rendering…" when it takes a
+  moment. Saves during a render collapse into one follow-up render, and only the newest result is
+  shown. Word counts in the outline are computed when you open it, off the main thread. A file
+  larger than 20 MB is not rendered; zeile says so instead. The cross-platform shell
+  (`zeile_desktop.py`) gets the size limit but still renders under its own lock, not in a worker.
 
 ## [0.6.0] — 2026-12-16
 

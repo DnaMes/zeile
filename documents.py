@@ -26,8 +26,11 @@ import functools
 import html
 import math
 import re
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from typing import NamedTuple
 
 import markdown
 import nh3
@@ -100,12 +103,15 @@ def _visible_text(text: str) -> str:
     HTML tags, reference-style links, and bare URLs so only readable words are counted.
     """
     clean = _strip_frontmatter(text)
-    clean = re.sub(r"^\s*\[[^\]]+\]:\s*\S+.*$", "", clean, flags=re.MULTILINE)
-    clean = re.sub(r"!\[([^\]]*)\]\([^)]+\)", "", clean)
-    clean = re.sub(r"!\[([^\]]*)\]\[[^\]]*\]", "", clean)
-    clean = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", clean)
-    clean = re.sub(r"\[([^\]]+)\]\[[^\]]*\]", r"\1", clean)
-    clean = re.sub(r"<[^>]+>", " ", clean)
+    # Every span is length-bounded: an unbounded `[^\]]+` retried from each of
+    # 50,000 stray "[" is quadratic, and `re` holds the GIL for the whole call, so
+    # even a worker thread would freeze the window (#40).
+    clean = re.sub(r"^\s*\[[^\]]{1,200}\]:\s*\S+.*$", "", clean, flags=re.MULTILINE)
+    clean = re.sub(r"!\[([^\]]{0,200})\]\([^)]{1,1000}\)", "", clean)
+    clean = re.sub(r"!\[([^\]]{0,200})\]\[[^\]]{0,200}\]", "", clean)
+    clean = re.sub(r"\[([^\]]{1,200})\]\([^)]{1,1000}\)", r"\1", clean)
+    clean = re.sub(r"\[([^\]]{1,200})\]\[[^\]]{0,200}\]", r"\1", clean)
+    clean = re.sub(r"<[^>]{1,200}>", " ", clean)
     clean = re.sub(r"https?://\S+", "", clean)
     return clean
 
@@ -356,7 +362,23 @@ def build_document(
     )
 
 
-def render(
+# A file this large is refused instead of rendered: the conversion is superlinear
+# for hostile shapes and the page would not fit in the webview anyway.
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+
+
+class RenderedDocument(NamedTuple):
+    html: str
+    toc_tokens: list[dict]
+    code_texts: list[str]
+    text: str  # the markdown source that was read, for the lazy statistics
+
+
+def _error_body(heading: str, detail: str) -> str:
+    return f"<h1>{heading}</h1><pre>{html.escape(detail)}</pre>"
+
+
+def render_document(
     path: Path,
     *,
     enable_mermaid: bool,
@@ -365,41 +387,117 @@ def render(
     body_font_id: str = "system",
     code_font_id: str = "system",
     reading_width: str = "standard",
-) -> tuple[str, list[dict], list[str]]:
+) -> RenderedDocument:
+    """Read `path` once, render and sanitize it. Safe to call from a worker thread.
+
+    Never raises for a bad document: an unreadable, oversized or unrenderable
+    file becomes an error page, so a worker always has a result to deliver.
+    """
+    code_texts: list[str] = []
+    toc_tokens: list[dict] = []
+    text = ""
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        body = _error_body(_("Cannot read file"), str(exc))
+    else:
+        if len(raw) > MAX_DOCUMENT_BYTES:
+            body = _error_body(
+                _("File too large"),
+                _("zeile shows files up to %d MB; this one is bigger.")
+                % (MAX_DOCUMENT_BYTES // (1024 * 1024)),
+            )
+        else:
+            # Malformed bytes become U+FFFD instead of aborting the whole render.
+            text = raw.decode("utf-8", errors="replace")
+            try:
+                body, toc_tokens, code_texts = render_body(
+                    text,
+                    enable_mermaid=enable_mermaid,
+                    dark=dark,
+                    theme_id=theme_id,
+                    body_font_id=body_font_id,
+                    code_font_id=code_font_id,
+                )
+            except Exception as exc:  # e.g. RecursionError on absurd nesting
+                body = _error_body(_("Cannot render this document"), repr(exc))
+                toc_tokens, code_texts = [], []
+
+    page = build_document(
+        body,
+        path.name,
+        theme_id=theme_id,
+        body_font_id=body_font_id,
+        code_font_id=code_font_id,
+        reading_width=reading_width,
+    )
+    return RenderedDocument(page, toc_tokens, code_texts, text)
+
+
+def render(path: Path, **kwargs) -> tuple[str, list[dict], list[str]]:
     """Read `path`, render and sanitize markdown.
 
     Returns (html_doc, toc_tokens, code_texts) -- code_texts being the
     plain text of each code block in document order, for the clipboard.
+    Keyword arguments are those of render_document().
     """
-    code_texts: list[str] = []
-    try:
-        # Malformed bytes become U+FFFD instead of aborting the whole render.
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        body = f"<h1>{_('Cannot read file')}</h1><pre>{html.escape(str(exc))}</pre>"
-        toc_tokens: list[dict] = []
-    else:
-        body, toc_tokens, code_texts = render_body(
-            text,
-            enable_mermaid=enable_mermaid,
-            dark=dark,
-            theme_id=theme_id,
-            body_font_id=body_font_id,
-            code_font_id=code_font_id,
-        )
+    result = render_document(path, **kwargs)
+    return result.html, result.toc_tokens, result.code_texts
 
-    return (
-        build_document(
-            body,
-            path.name,
-            theme_id=theme_id,
-            body_font_id=body_font_id,
-            code_font_id=code_font_id,
-            reading_width=reading_width,
-        ),
-        toc_tokens,
-        code_texts,
-    )
+
+class LatestRenderer:
+    """Run `work(request)` on a worker thread; deliver only the newest result.
+
+    Every submit() bumps a generation counter. A result whose generation is no
+    longer current is dropped, and at most one worker runs at a time: requests
+    that arrive while it is busy collapse into a single follow-up (the latest),
+    so a burst of saves never queues more than one extra render. `post` runs a
+    callable on the UI thread (GLib.idle_add in the shell); `deliver(request,
+    result)` is called there, never on the worker.
+    """
+
+    def __init__(self, work, deliver, post) -> None:
+        self._work = work
+        self._deliver = deliver
+        self._post = post
+        self.generation = 0
+        self.busy = False
+        self._pending: tuple[int, object] | None = None
+
+    def submit(self, request) -> None:
+        """Call on the UI thread only."""
+        self.generation += 1
+        if self.busy:
+            self._pending = (self.generation, request)
+            return
+        self._start(self.generation, request)
+
+    def _start(self, generation: int, request) -> None:
+        self.busy = True
+        threading.Thread(
+            target=self._run, args=(generation, request), name="zeile-render", daemon=True
+        ).start()
+
+    def _run(self, generation: int, request) -> None:
+        try:
+            result = self._work(request)
+        except Exception as exc:
+            result = exc
+        self._post(self._finish, generation, request, result)
+
+    def _finish(self, generation: int, request, result) -> bool:
+        self.busy = False
+        try:
+            if isinstance(result, Exception):
+                print(f"zeile: render failed: {result!r}", file=sys.stderr)
+            elif generation == self.generation:
+                self._deliver(request, result)
+        finally:
+            if self._pending is not None:
+                pending, self._pending = self._pending, None
+                self._start(*pending)
+        return False  # GLib.SOURCE_REMOVE when posted through idle_add
 
 
 def safe_display(text: str, limit: int) -> str:

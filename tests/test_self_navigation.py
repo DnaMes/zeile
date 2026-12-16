@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from documents import RenderedDocument
 from view import Action, decide
 
 
@@ -222,7 +223,7 @@ def test_reload_restores_the_offset_only_when_asked(
         "Gtk",
         SimpleNamespace(Settings=SimpleNamespace(get_default=lambda: settings)),
     )
-    monkeypatch.setattr(zeile, "render", lambda *_a, **_k: ("<html></html>", [], []))
+    submitted: list[dict] = []
     loaded: list[str] = []
     fake = SimpleNamespace(
         path=doc,
@@ -240,7 +241,16 @@ def test_reload_restores_the_offset_only_when_asked(
         ),
         _sync_theme_with_gtk=lambda: None,
         toc_popover=SimpleNamespace(get_visible=lambda: False),
+        _renderer=SimpleNamespace(submit=submitted.append),
+        _show_rendering_hint=lambda: False,
+        _rendering_hint=SimpleNamespace(set_visible=lambda _v: None),
     )
     zeile.Viewer.reload(fake, keep_scroll=keep)
+    # The render runs on a worker; the scroll offset travels with the request and
+    # is applied together with the result.
+    (request,) = submitted
+    zeile.Viewer._apply_render(
+        fake, request, RenderedDocument("<html></html>", [], [], "text")
+    )
     assert loaded == ["<html></html>"]
     assert fake._scroll_to_restore == expected

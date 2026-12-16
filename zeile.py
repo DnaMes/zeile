@@ -39,6 +39,7 @@ from documents import (  # noqa: E402
     EXTENSION_CONFIGS,
     EXTENSIONS,
     DocumentStats,
+    LatestRenderer,
     build_document,
     classify_local_target,
     compute_document_stats,
@@ -47,6 +48,7 @@ from documents import (  # noqa: E402
     read_asset,
     render,
     render_body,
+    render_document,
     safe_display,
     sanitize_html,
 )
@@ -379,7 +381,19 @@ class Viewer(Gtk.ApplicationWindow):
         self._update_nav_sensitivity()
 
         self._toc_flat: list[tuple[int, str, str]] = []
-        self._doc_stats = DocumentStats(words=0, chars=0, reading_time_minutes=0)
+        self._doc_text = ""
+        self._doc_stats: DocumentStats | None = None  # computed when the outline asks
+        self._stats_requested = False
+        # Rendering and statistics run on worker threads; only the newest result
+        # reaches the UI (see documents.LatestRenderer).
+        self._renderer = LatestRenderer(
+            lambda req: render_document(req["path"], **req["opts"]),
+            self._apply_render,
+            GLib.idle_add,
+        )
+        self._stats_worker = LatestRenderer(
+            compute_document_stats, self._apply_stats, GLib.idle_add
+        )
 
         toc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         toc_box.set_margin_start(8)
@@ -517,6 +531,15 @@ class Viewer(Gtk.ApplicationWindow):
         self._link_preview_revealer.set_reveal_child(False)
 
         overlay.add_overlay(self._link_preview_revealer)
+
+        # Shown only when a render outlasts a moment, so a fast reload never flashes it.
+        self._rendering_hint = Gtk.Label(label=_("Rendering…"))
+        self._rendering_hint.add_css_class("link-preview-pill")
+        self._rendering_hint.set_halign(Gtk.Align.CENTER)
+        self._rendering_hint.set_valign(Gtk.Align.START)
+        self._rendering_hint.set_margin_top(12)
+        self._rendering_hint.set_visible(False)
+        overlay.add_overlay(self._rendering_hint)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(self.search_bar)
@@ -968,7 +991,14 @@ class Viewer(Gtk.ApplicationWindow):
 
         stats = self._doc_stats
         headings_count = len(self._toc_flat)
-        if stats.words > 0:
+        if stats is None:
+            # Word counts can be slow on a pathological file: compute off the main
+            # thread; _apply_stats repopulates when they arrive.
+            if not self._stats_requested:
+                self._stats_requested = True
+                self._stats_worker.submit(self._doc_text)
+            self.toc_stats_label.set_visible(False)
+        elif stats.words > 0:
             words_str = f"{stats.words:,}".replace(",", ".")
             words_text = _n("%s word", "%s words", stats.words) % words_str
             reading_text = (
@@ -1311,7 +1341,6 @@ class Viewer(Gtk.ApplicationWindow):
         """
 
         def _got_scroll(scroll_y: int) -> None:
-            self._scroll_to_restore = scroll_y if keep_scroll else 0
             # Re-read the desktop dark preference on every render: for the
             # "Auto" theme it decides the Mermaid palette, and the system
             # preference can flip mid-session. Explicit themes override it
@@ -1319,30 +1348,51 @@ class Viewer(Gtk.ApplicationWindow):
             self.dark = Gtk.Settings.get_default().get_property(
                 "gtk-application-prefer-dark-theme"
             )
-            html_doc, toc_tokens, code_texts = render(
-                self.path,
-                enable_mermaid=self.enable_mermaid,
-                dark=self.dark,
-                theme_id=self.theme_id,
-                body_font_id=self.body_font_id,
-                code_font_id=self.code_font_id,
-                reading_width=self.reading_width,
+            self._renderer.submit(
+                {
+                    "path": self.path,
+                    "scroll": scroll_y if keep_scroll else 0,
+                    "opts": dict(
+                        enable_mermaid=self.enable_mermaid,
+                        dark=self.dark,
+                        theme_id=self.theme_id,
+                        body_font_id=self.body_font_id,
+                        code_font_id=self.code_font_id,
+                        reading_width=self.reading_width,
+                    ),
+                }
             )
-            try:
-                raw_text = self.path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                raw_text = ""
-            self._doc_stats = compute_document_stats(raw_text)
-            self._toc_flat = flatten_toc(toc_tokens)
-            self._code_texts = code_texts
-            self._pending_restore_scroll = True
-            self.view.load_html(html_doc, self.path.as_uri())
-            self._sync_theme_with_gtk()
-            if self.toc_popover.get_visible():
-                self._populate_toc()
+            GLib.timeout_add(250, self._show_rendering_hint)
 
         self.view.get_scroll_y(_got_scroll)
         return True
+
+    def _show_rendering_hint(self) -> bool:
+        if self._renderer.busy:
+            self._rendering_hint.set_visible(True)
+        return GLib.SOURCE_REMOVE
+
+    def _apply_render(self, request: dict, result) -> None:
+        """Runs on the main loop with the newest finished render."""
+        self._rendering_hint.set_visible(False)
+        self._scroll_to_restore = request["scroll"]
+        self._doc_text = result.text
+        self._doc_stats = None
+        self._stats_requested = False
+        self._toc_flat = flatten_toc(result.toc_tokens)
+        self._code_texts = result.code_texts
+        self._pending_restore_scroll = True
+        self.view.load_html(result.html, request["path"].as_uri())
+        self._sync_theme_with_gtk()
+        if self.toc_popover.get_visible():
+            self._populate_toc()
+
+    def _apply_stats(self, text: str, stats: DocumentStats) -> None:
+        if text is not self._doc_text:
+            return  # the document changed while the words were being counted
+        self._doc_stats = stats
+        if self.toc_popover.get_visible():
+            self._populate_toc()
 
     def _watch(self) -> None:
         """(Re-)establish the file monitor for self.path.
