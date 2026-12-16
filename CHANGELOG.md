@@ -18,8 +18,11 @@ handler for `.md` files (#41).
   other scheme (`ssh:`, `smb:`, `steam:` and so on) do nothing. A link to a local file that is not
   markdown or an image (a script, a desktop entry, an HTML or office file) asks first, in a dialog
   that shows the file name, and never opens silently. If nothing can open a link, zeile says so.
-- With `--enable-mermaid`, `mmdc` now runs in its own temporary directory instead of the folder you
-  started zeile from, and on a timeout it is stopped together with the browser it started. A
+- With `--enable-mermaid`, `mmdc` now runs in a directory only you can enter (under
+  `$XDG_RUNTIME_DIR` or `~/.cache/zeile`) with a minimal environment, instead of the folder you
+  started zeile from, and Puppeteer no longer searches parent directories such as `/tmp` for a
+  configuration file. On a timeout `mmdc` is stopped together with the browser it started, even
+  though the browser runs detached (Linux). A
   document renders at most 20 diagrams; failed diagrams are remembered instead of retried on every
   save; the diagram cache has a size limit.
 - The installer quotes paths correctly in the desktop entry and the launcher, so a space or
@@ -35,6 +38,10 @@ handler for `.md` files (#41).
   inside a code block is now shown, and `<br>` copies as a line break.
 - A ` ```mermaid ` fence shown as an example inside a longer fence stays code. A document with
   thousands of unclosed fences no longer stalls the Mermaid scan.
+- A line of inline code that starts with three backticks no longer hides a following Mermaid
+  diagram.
+- The "open this file?" dialog shows the full path, with unprintable characters replaced and the
+  file extension never cut off.
 - Table-of-contents entries show `&` and `<` instead of `&amp;` and `&lt;`.
 - An empty or relative `XDG_CONFIG_HOME` no longer writes `settings.json` into the current
   directory. Settings are written atomically, and starting zeile without a theme or font option
