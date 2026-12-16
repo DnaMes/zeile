@@ -189,7 +189,17 @@ def test_appimage_is_built_in_debian_and_started_elsewhere_with_the_sandbox_on()
         build = yaml.safe_load(fh)
     triggers = build.get(True) or build["on"]  # PyYAML reads the key `on` as True
     assert {"push", "pull_request", "workflow_call"} <= set(triggers)
-    assert build["jobs"]["build"]["container"] == "debian:13"
+    assert re.fullmatch(r"debian:13@sha256:[0-9a-f]{64}", build["env"]["BASE_IMAGE"])
+    assert "container" not in build["jobs"]["build"], (
+        "the build runs in a docker run of BASE_IMAGE"
+    )
+    assert "$BASE_IMAGE" in str(build["jobs"]["build"]["steps"])
+    script = (
+        WORKFLOWS.parent.parent / "packaging" / "appimage" / "build-appimage.sh"
+    ).read_text(encoding="utf-8")
+    assert re.search(r"^readonly DEBIAN_SNAPSHOT=\d{8}T\d{6}Z$", script, re.M)
+    assert "snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT/" in script
+    assert "share/doc/$pkg/copyright" in script
     assert build["jobs"]["smoke"]["needs"] == "build"
     images = set(build["jobs"]["smoke"]["strategy"]["matrix"]["image"])
     assert {"fedora:43", "ubuntu:24.04"} <= images, "the smoke must leave the build distro"

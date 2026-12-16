@@ -7,6 +7,13 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The AppImage build is reproducible (#50): it runs in a `debian:13` image pinned by digest and apt
+  reads a dated snapshot.debian.org mirror, so two builds of one commit bundle the same package
+  versions. The AppImage now carries the copyright file of every Debian package it was built from
+  (`share/doc/<package>/copyright`) and the list of their versions.
+
 ## [0.6.0] — 2026-12-16
 
 ### Security

@@ -1,8 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 André Semek (erdlabs)
-# Build dist/zeile-<version>-x86_64.AppImage inside a Debian 13 container, as root:
-#   docker run --rm -v "$PWD:/src" -w /src debian:13 packaging/appimage/build-appimage.sh
+# Build dist/zeile-<version>-x86_64.AppImage inside a Debian 13 container, as root. Use the image
+# pinned by digest in .github/workflows/build-appimage.yml (env BASE_IMAGE):
+#   docker run --rm -v "$PWD:/src" -w /src "debian:13@sha256:<digest>" packaging/appimage/build-appimage.sh
+#
+# Reproducible: apt reads a dated snapshot.debian.org mirror (DEBIAN_SNAPSHOT below), so two builds of
+# one commit install the same package versions. To bump it, change DEBIAN_SNAPSHOT (and, if the image
+# is older than the snapshot, BASE_IMAGE in the workflow: `docker buildx imagetools inspect debian:13`),
+# build, then run packaging/appimage/smoke-appimage.sh on fedora:43 and ubuntu:24.04 as the workflow does.
+# The package list and every bundled package's copyright file end up in share/doc/ inside the AppImage.
 #
 # The AppImage is portable: it bundles glibc and its loader, Python, PyGObject, GTK4,
 # WebKitGTK 6.0 (with its helper processes and bubblewrap, so the WebKit sandbox stays on),
@@ -23,6 +30,10 @@ readonly QS_COMMIT=cdc69885fa843758679b7412dafcff854cd4d9a3
 readonly QS_SHA256=ba66e4c3b7c31525a5c1aee65db2527f55dd0fc6cb1b99ff86ae0e6329a571c9
 readonly QS_URL="https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/$QS_COMMIT/useful-tools/quick-sharun.sh"
 
+# The one place the snapshot is chosen: any snapshot.debian.org timestamp (it resolves to the nearest
+# earlier snapshot of each archive), at or after the date of the pinned base image.
+readonly DEBIAN_SNAPSHOT=20261215T000000Z
+
 if [[ "$(uname -m)" != x86_64 ]]; then
     printf 'only x86_64 is built (got %s)\n' "$(uname -m)" >&2
     exit 2
@@ -34,6 +45,21 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
 readonly VERSION
 
 export DEBIAN_FRONTEND=noninteractive
+cat > /etc/apt/sources.list.d/debian.sources <<SOURCES
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT/
+Suites: trixie trixie-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian-security/$DEBIAN_SNAPSHOT/
+Suites: trixie-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+SOURCES
+# Snapshot Release files are old by design.
+printf '%s\n' 'Acquire::Check-Valid-Until "false";' 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99snapshot
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates wget gettext file binutils patchelf \
     python3 python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 python3-markdown python3-pygments \
@@ -133,10 +159,22 @@ install -m 644 "$SRC/packaging/appimage/AppRun.setup.sh" "$APPDIR/AppRun.setup"
 # Not needed: a second browser shell inside the bundle.
 rm -f "$APPDIR/bin/MiniBrowser" "$ARCHLIB/webkitgtk-6.0/MiniBrowser"
 
-# Licence and provenance of what was bundled (the Debian packages are the source of the libraries).
+# Licence and provenance of what was bundled. The libraries come from the Debian packages installed in
+# this container, so every one of them (a superset of the bundled ones, build tools included) ships its
+# copyright file, plus the list of exact versions and the snapshot they came from.
 install -Dm 644 "$SRC/LICENSE" "$APPDIR/share/doc/zeile/LICENSE"
-dpkg-query -W -f '${Package} ${Version}\n' > "$APPDIR/share/doc/zeile/debian-packages.txt"
-cp /usr/share/doc/libwebkitgtk-6.0-4/copyright "$APPDIR/share/doc/zeile/copyright.webkitgtk"
+{
+    echo "# Debian 13 packages of the build container, snapshot.debian.org $DEBIAN_SNAPSHOT"
+    dpkg-query -W -f '${Package} ${Version}\n' | sort
+} > "$APPDIR/share/doc/zeile/debian-packages.txt"
+while read -r pkg; do
+    if [[ -f "/usr/share/doc/$pkg/copyright" ]]; then
+        install -Dm 644 "/usr/share/doc/$pkg/copyright" "$APPDIR/share/doc/$pkg/copyright"
+    else
+        echo "warning: no copyright file for $pkg" >&2
+    fi
+done < <(dpkg-query -W -f '${Package}\n')
+test -s "$APPDIR/share/doc/libwebkitgtk-6.0-4/copyright"
 
 "$WORK/quick-sharun" --make-appimage
 ls -l "$SRC/dist/$OUTNAME"

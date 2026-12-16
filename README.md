@@ -121,8 +121,11 @@ needs unprivileged user namespaces (the default on most distributions; on Ubuntu
 AppArmor restriction can block them). The AppImage always starts zeile and treats every argument
 as a file, even one named `python3` or `sh`. It is tested headless, with the sandbox on, on Fedora 43 and Ubuntu 24.04 containers that have no
 GTK or WebKit. It draws in software (no GPU driver is bundled or loaded), which is plenty for a
-document viewer. The libraries come from Debian 13 (their sources and licences are Debian's;
-`share/doc/zeile/` inside the AppImage lists the package versions).
+document viewer. The libraries come from Debian 13 (their sources and licences are Debian's). The
+build is reproducible: it runs in a `debian:13` image pinned by digest, with apt reading a dated
+snapshot.debian.org mirror (`DEBIAN_SNAPSHOT` in `packaging/appimage/build-appimage.sh`; the script
+header says how to bump it). Inside the AppImage, `share/doc/zeile/debian-packages.txt` lists the
+package versions and `share/doc/<package>/copyright` carries each package's licence text.
 
 `scripts/package-check.sh deb|rpm|arch` builds a package in a clean container, installs it and
 starts the viewer headless; the Flatpak is built and started with the command above.
