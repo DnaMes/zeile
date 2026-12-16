@@ -127,6 +127,38 @@ def test_statistics_stay_fast_on_a_run_of_blank_lines():
     assert time.monotonic() - start < 2
 
 
+def test_statistics_stay_fast_on_a_run_of_unmatched_brackets():
+    """Each stray "[" used to scan 200 characters: 500 KB of them held the GIL for ~2 s."""
+    import time
+
+    start = time.monotonic()
+    documents.compute_document_stats("[" * 1_000_000)
+    documents.compute_document_stats("[\n" * 500_000)
+    assert time.monotonic() - start < 1
+
+
+def test_a_worker_that_raised_is_reported_for_the_newest_request_only():
+    gates = {"a": threading.Event(), "b": threading.Event()}
+    ui, failed = _UiQueue(), []
+
+    def work(request: str) -> str:
+        assert gates[request].wait(5)
+        raise RuntimeError(request)
+
+    renderer = LatestRenderer(
+        work, lambda *_: None, ui.post, lambda req, exc: failed.append((req, str(exc)))
+    )
+    renderer.submit("a")
+    renderer.submit("b")  # supersedes "a", which then fails unreported
+    gates["a"].set()
+    ui.run_next()
+    assert failed == []
+    gates["b"].set()
+    ui.run_next()
+    assert failed == [("b", "b")]
+    assert not renderer.busy
+
+
 def test_invalidate_drops_the_running_and_the_queued_render():
     gates = {"a": threading.Event(), "b": threading.Event()}
     started: list[str] = []

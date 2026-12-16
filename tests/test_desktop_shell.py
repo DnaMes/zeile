@@ -1454,7 +1454,9 @@ def test_a_file_that_appears_during_the_export_is_asked_about(
     assert target.read_bytes() == b"%PDF-1.4 someone else"
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".zeile-")] == []
     answer[0] = True
+    target.unlink()  # a file already there at the start is asked about up front instead
     assert shell.export_pdf(target) is True
+    assert asked == [str(target)] * 2  # and the late file was asked about again
     assert target.read_bytes() == b"%PDF-1.7 fake"
 
 

@@ -160,7 +160,7 @@ def test_user_navigation_is_reset_even_when_the_shell_raises() -> None:
     def boom(_uri: str):
         raise RuntimeError("shell bug")
 
-    fake = SimpleNamespace(user_navigation=False, on_navigation=boom)
+    fake = SimpleNamespace(user_navigation=False, _loading_html=False, on_navigation=boom)
     decision = _Decision("file:///x", WebKit.NavigationType.LINK_CLICKED)
     WebKitGtkView._on_decide_policy(
         fake, None, decision, WebKit.PolicyDecisionType.NAVIGATION_ACTION
@@ -248,6 +248,7 @@ def test_reload_restores_the_offset_only_when_asked(
         _show_rendering_hint=lambda: False,
         _rendering_hint=SimpleNamespace(set_visible=lambda _v: None),
     )
+    fake._show_render = types.MethodType(zeile.Viewer._show_render, fake)
     zeile.Viewer.reload(fake, keep_scroll=keep)
     # The render runs on a worker; the scroll offset travels with the request and
     # is applied together with the result.
@@ -257,3 +258,93 @@ def test_reload_restores_the_offset_only_when_asked(
     )
     assert loaded == ["<html></html>"]
     assert fake._scroll_to_restore == expected
+
+
+def _viewer_fake(zeile, **attrs):
+    fake = SimpleNamespace(
+        _reload_token=1,
+        _scroll_to_restore=-1,
+        _pending_restore_scroll=False,
+        _cancel_rendering_hint_timer=lambda: None,
+        _rendering_hint=SimpleNamespace(set_visible=lambda _v: None),
+        _sync_theme_with_gtk=lambda: None,
+        toc_popover=SimpleNamespace(get_visible=lambda: False),
+        view=SimpleNamespace(load_html=lambda *_a: None),
+        **attrs,
+    )
+    fake._show_render = types.MethodType(zeile.Viewer._show_render, fake)
+    return fake
+
+
+def test_a_scroll_made_while_the_render_ran_is_kept(doc: Path) -> None:
+    _gi()
+    import zeile
+
+    live = [480]  # where the user is when the render lands, not when it began
+    fake = _viewer_fake(zeile)
+    fake.view.get_scroll_y = lambda cb: cb(live[0])
+    live[0] = 900
+    request = {"path": doc, "keep_scroll": True}
+    zeile.Viewer._apply_render(fake, request, RenderedDocument("<p>", [], [], "t"))
+    assert fake._scroll_to_restore == 900
+
+
+def test_a_render_is_not_shown_after_a_newer_reload_began(doc: Path) -> None:
+    _gi()
+    import zeile
+
+    waiting: list = []
+    fake = _viewer_fake(zeile)
+    fake.view.get_scroll_y = waiting.append
+    request = {"path": doc, "keep_scroll": True}
+    zeile.Viewer._apply_render(fake, request, RenderedDocument("<p>", [], [], "t"))
+    fake._reload_token += 1  # a reload (or the window closing) while the offset is read
+    waiting[0](300)
+    assert fake._pending_restore_scroll is False
+
+
+def test_closing_the_window_drops_the_running_workers(doc: Path) -> None:
+    _gi()
+    import threading
+
+    import zeile
+    from documents import LatestRenderer
+
+    gate, posted, shown = threading.Event(), [], []
+    renderer = LatestRenderer(
+        lambda _r: gate.wait(5) or "done",
+        lambda *a: shown.append(a),
+        lambda f, *a: posted.append((f, a)),
+    )
+    fake = SimpleNamespace(
+        _reload_token=0,
+        _renderer=renderer,
+        _stats_worker=LatestRenderer(
+            lambda _r: 1, lambda *a: shown.append(a), lambda *a: None
+        ),
+        _cancel_rendering_hint_timer=lambda: None,
+        _save_window_state=lambda: None,
+    )
+    renderer.submit("req")
+    assert zeile.Viewer._on_close_request(fake) is False
+    gate.set()
+    for _ in range(500):
+        if posted:
+            break
+        threading.Event().wait(0.01)
+    ((fn, args),) = posted
+    fn(*args)  # the UI thread gets to the result after the window is gone
+    assert shown == [] and fake._reload_token == 1
+
+
+def test_a_failed_render_clears_the_rendering_hint() -> None:
+    _gi()
+    import zeile
+
+    hint: list[bool] = []
+    fake = SimpleNamespace(
+        _cancel_rendering_hint_timer=lambda: hint.append(None),
+        _rendering_hint=SimpleNamespace(set_visible=hint.append),
+    )
+    zeile.Viewer._render_failed(fake, {}, RuntimeError("boom"))
+    assert hint == [None, False]

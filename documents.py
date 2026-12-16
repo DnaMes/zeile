@@ -105,12 +105,14 @@ def _visible_text(text: str) -> str:
     clean = _strip_frontmatter(text)
     # Every span is length-bounded: an unbounded `[^\]]+` retried from each of
     # 50,000 stray "[" is quadratic, and `re` holds the GIL for the whole call, so
-    # even a worker thread would freeze the window (#40).
-    clean = re.sub(r"^[ \t]*\[[^\]]{1,200}\]:[ \t]*\S+.*$", "", clean, flags=re.MULTILINE)
-    clean = re.sub(r"!\[([^\]]{0,200})\]\([^)]{1,1000}\)", "", clean)
-    clean = re.sub(r"!\[([^\]]{0,200})\]\[[^\]]{0,200}\]", "", clean)
-    clean = re.sub(r"\[([^\]]{1,200})\]\([^)]{1,1000}\)", r"\1", clean)
-    clean = re.sub(r"\[([^\]]{1,200})\]\[[^\]]{0,200}\]", r"\1", clean)
+    # even a worker thread would freeze the window (#40). A span never contains
+    # another "[": a run of them then fails at once instead of scanning 200
+    # characters from each (#60); a nested "[a [b](u)](v)" is counted as the inner link.
+    clean = re.sub(r"^[ \t]*\[[^\[\]]{1,200}\]:[ \t]*\S+.*$", "", clean, flags=re.MULTILINE)
+    clean = re.sub(r"!\[([^\[\]]{0,200})\]\([^)]{1,1000}\)", "", clean)
+    clean = re.sub(r"!\[([^\[\]]{0,200})\]\[[^\[\]]{0,200}\]", "", clean)
+    clean = re.sub(r"\[([^\[\]]{1,200})\]\([^)]{1,1000}\)", r"\1", clean)
+    clean = re.sub(r"\[([^\[\]]{1,200})\]\[[^\[\]]{0,200}\]", r"\1", clean)
     clean = re.sub(r"<[^>]{1,200}>", " ", clean)
     clean = re.sub(r"https?://\S+", "", clean)
     return clean
@@ -460,12 +462,14 @@ class LatestRenderer:
     that arrive while it is busy collapse into a single follow-up (the latest),
     so a burst of saves never queues more than one extra render. `post` runs a
     callable on the UI thread (GLib.idle_add in the shell); `deliver(request,
-    result)` is called there, never on the worker.
+    result)` is called there, never on the worker. If `work` raises, the newest
+    request's `on_error(request, exc)` is called there instead.
     """
 
-    def __init__(self, work, deliver, post) -> None:
+    def __init__(self, work, deliver, post, on_error=None) -> None:
         self._work = work
         self._deliver = deliver
+        self._on_error = on_error
         self._post = post
         self.generation = 0
         self.busy = False
@@ -502,6 +506,8 @@ class LatestRenderer:
         try:
             if isinstance(result, Exception):
                 print(f"zeile: render failed: {result!r}", file=sys.stderr)
+                if self._on_error is not None and generation == self.generation:
+                    self._on_error(request, result)
             elif generation == self.generation:
                 self._deliver(request, result)
         finally:

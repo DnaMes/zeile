@@ -410,6 +410,34 @@ def test_a_symlinked_work_base_is_rejected_before_any_chmod(
     assert victim.stat().st_mode & 0o777 == 0o755
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions and symlinks")
+def test_a_symlink_swapped_in_after_the_check_is_never_chmodded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window between checking the work base and chmodding it (#58)."""
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    victim.chmod(0o755)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(mode=0o700)
+    base = run_dir / "zeile-mmdc"
+    base.mkdir(mode=0o755)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run_dir))
+    real_getuid, swapped = os.getuid, []
+
+    def getuid_then_swap() -> int:  # runs between the ownership check and the chmod
+        if not swapped:
+            swapped.append(True)
+            base.rename(tmp_path / "moved")
+            base.symlink_to(victim)
+        return real_getuid()
+
+    monkeypatch.setattr(os, "getuid", getuid_then_swap)
+    mermaid_render._private_base()
+    assert swapped, "the check never ran"
+    assert victim.stat().st_mode & 0o777 == 0o755
+
+
 @posix_shell_only
 def test_mmdc_found_through_a_relative_path_entry_still_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

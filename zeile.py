@@ -392,6 +392,7 @@ class Viewer(Gtk.ApplicationWindow):
             lambda req: render_document(req["path"], **req["opts"]),
             self._apply_render,
             GLib.idle_add,
+            self._render_failed,
         )
         self._stats_worker = LatestRenderer(
             compute_document_stats, self._apply_stats, GLib.idle_add
@@ -658,6 +659,10 @@ class Viewer(Gtk.ApplicationWindow):
 
     def _on_close_request(self, *_args) -> bool:
         self._cancel_rendering_hint_timer()
+        # A render or word count still running must not reach the closed window.
+        self._reload_token += 1
+        self._renderer.invalidate()
+        self._stats_worker.invalidate()
         self._save_window_state()
         return False  # keep closing
 
@@ -1336,11 +1341,11 @@ class Viewer(Gtk.ApplicationWindow):
 
         keep_scroll=False (another document) starts at the top instead.
 
-        The offset is read back into Python BEFORE the new document is
-        loaded: a fresh document gets a fresh JS global object, so a value
-        stashed on `window` (the old `__zeileScroll` approach) is gone by
-        the time the restore runs -- and reading it asynchronously means
-        the actual load_html must wait for that callback, not race it.
+        The offset that counts is read back into Python when the render lands (see
+        _apply_render): a fresh document gets a fresh JS global object, so a value
+        stashed on `window` is gone by the time the restore runs. This first read
+        only defers the worker's start past the window's construction: started
+        inline, its GIL-holding calls stall the first frames (headless_render.py).
         """
         # A render of the previous document (or an earlier reload still waiting for
         # the scroll offset) must not reach the view once this reload has begun.
@@ -1348,7 +1353,7 @@ class Viewer(Gtk.ApplicationWindow):
         self._reload_token += 1
         token = self._reload_token
 
-        def _got_scroll(scroll_y: int) -> None:
+        def _got_scroll(_scroll_y: int) -> None:  # the value is read again later
             if token != self._reload_token:
                 return  # superseded by a newer reload
             # Re-read the desktop dark preference on every render: for the
@@ -1361,7 +1366,7 @@ class Viewer(Gtk.ApplicationWindow):
             self._renderer.submit(
                 {
                     "path": self.path,
-                    "scroll": scroll_y if keep_scroll else 0,
+                    "keep_scroll": keep_scroll,
                     "opts": dict(
                         enable_mermaid=self.enable_mermaid,
                         dark=self.dark,
@@ -1393,7 +1398,24 @@ class Viewer(Gtk.ApplicationWindow):
         """Runs on the main loop with the newest finished render."""
         self._cancel_rendering_hint_timer()
         self._rendering_hint.set_visible(False)
-        self._scroll_to_restore = request["scroll"]
+        if not request["keep_scroll"]:
+            self._show_render(request, result, 0)
+            return
+        # The user may have scrolled while a slow render ran: read the offset again.
+        token = self._reload_token
+
+        def _got_scroll(scroll_y: int) -> None:
+            if token == self._reload_token:  # else a newer reload (or close) took over
+                self._show_render(request, result, scroll_y)
+
+        self.view.get_scroll_y(_got_scroll)
+
+    def _render_failed(self, _request: dict, _exc: Exception) -> None:
+        self._cancel_rendering_hint_timer()
+        self._rendering_hint.set_visible(False)
+
+    def _show_render(self, request: dict, result, scroll_y: int) -> None:
+        self._scroll_to_restore = scroll_y
         self._doc_text = result.text
         self._doc_stats = None
         self._stats_requested = False

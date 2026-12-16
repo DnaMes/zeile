@@ -7,6 +7,16 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing the window no longer lets a render or word count that is still running reach it (#60).
+- A scroll made while a slow reload is rendering is kept when the new page lands (#60).
+- The "Rendering…" hint goes away if a render fails (#60).
+- A long run of unmatched `[` in a large file no longer stalls the window for seconds in the word
+  count (#60).
+- With `--enable-mermaid`, the working directory is checked and changed through one descriptor, so
+  a symlink swapped in between cannot redirect the permission change (#58).
+
 ## [0.6.1] — 2026-12-16
 
 ### Changed

@@ -146,12 +146,22 @@ def _private_base() -> Path | None:
     for base in candidates:
         try:
             base.mkdir(mode=0o700, parents=True, exist_ok=True)
-            info = base.lstat()  # not stat(): a symlink is rejected, never followed
-            if not stat.S_ISDIR(info.st_mode):
-                continue
-            if hasattr(os, "getuid") and info.st_uid != os.getuid():
-                continue
-            base.chmod(0o700)
+            if hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+                # One descriptor for check and chmod: a symlink swapped in between
+                # (lstat, then chmod by path) would have its target changed (#58).
+                fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    info = os.fstat(fd)
+                    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+                        continue
+                    os.fchmod(fd, 0o700)
+                finally:
+                    os.close(fd)
+            else:  # Windows: no symlink-following chmod to worry about
+                info = base.lstat()
+                if not stat.S_ISDIR(info.st_mode):
+                    continue
+                base.chmod(0o700)
         except OSError:
             continue
         return base
