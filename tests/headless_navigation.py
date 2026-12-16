@@ -90,6 +90,7 @@ def run() -> None:
             state = (
                 "document.querySelector('article h1').childNodes[0].textContent"
                 "+'|'+(window.scrollY|0)"
+                "+'|'+(document.documentElement.dataset.marker||'')"
             )
 
             def step_self() -> None:
@@ -99,16 +100,22 @@ def run() -> None:
                 after(400, lambda: click('a[href="doc.md"]', after_self))
 
             def click(selector: str, nxt: Callable[[], None]) -> None:
-                script = f"document.querySelector('{selector}').click()"
+                # The marker lives in the DOM: a re-render replaces the document and
+                # drops it, a fragment scroll keeps it. A click WebKit ignored would
+                # leave heading and scroll position unchanged and still look fine.
+                script = (
+                    "document.documentElement.dataset.marker='1';"
+                    f"document.querySelector('{selector}').click()"
+                )
                 wv.evaluate_javascript(script, -1, None, None, None, None, None)
                 after(1500, nxt)
 
             def after_self() -> None:
                 def got(v: str) -> None:
-                    head, _, y = v.partition("|")
+                    head, y, marker = (v.split("|") + ["", ""])[:3]
                     check(
                         "self-link-rerenders-and-keeps-scroll",
-                        head == "Top" and abs(int(y or 0) - 900) < 5,
+                        head == "Top" and marker == "" and abs(int(y or 0) - 900) < 5,
                         v,
                     )
                     click('a[href="doc.md?x=1"]', after_query)
@@ -117,10 +124,10 @@ def run() -> None:
 
             def after_query() -> None:
                 def got(v: str) -> None:
-                    head, _, y = v.partition("|")
+                    head, y, marker = (v.split("|") + ["", ""])[:3]
                     check(
                         "query-link-rerenders-and-keeps-scroll",
-                        head == "Top" and abs(int(y or 0) - 900) < 5,
+                        head == "Top" and marker == "" and abs(int(y or 0) - 900) < 5,
                         v,
                     )
                     wv.evaluate_javascript(
@@ -132,10 +139,10 @@ def run() -> None:
 
             def after_frag() -> None:
                 def got(v: str) -> None:
-                    head, _, y = v.partition("|")
+                    head, y, marker = (v.split("|") + ["", ""])[:3]
                     check(
                         "fragment-link-scrolls-in-place",
-                        head == "Top" and int(y or 0) > 100,
+                        head == "Top" and marker == "1" and int(y or 0) > 100,
                         v,
                     )
                     click('a[href="other.md"]', after_other)
@@ -144,7 +151,7 @@ def run() -> None:
 
             def after_other() -> None:
                 def got(v: str) -> None:
-                    head, _, y = v.partition("|")
+                    head, y, marker = (v.split("|") + ["", ""])[:3]
                     check(
                         "other-document-starts-at-top",
                         head == "Other" and int(y or 0) == 0,

@@ -59,7 +59,22 @@ def test_no_job_runs_on_always() -> None:
             assert "always()" not in condition, f"{job_name} step must not be always()"
 
 
-_HOSTED = re.compile(r"(ubuntu|windows|macos)-[\w.-]+")
+# GitHub-hosted runner labels, spelled out: a prefix match would let a custom label
+# such as "ubuntu-homelab" through. Extend this list when GitHub adds an image.
+_HOSTED_LABELS = frozenset(
+    {
+        "ubuntu-latest",
+        "ubuntu-24.04",
+        "ubuntu-22.04",
+        "windows-latest",
+        "windows-2025",
+        "windows-2022",
+        "macos-latest",
+        "macos-15",
+        "macos-14",
+        "macos-13",
+    }
+)
 _MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.(\w+)\s*\}\}")
 
 
@@ -84,13 +99,15 @@ def _unhosted(job: dict[str, Any]) -> list[str]:
         labels = _runner_labels(job)
     except ValueError as exc:
         return [str(exc)]
-    return [label for label in labels if not _HOSTED.fullmatch(str(label))]
+    return [label for label in labels if str(label) not in _HOSTED_LABELS]
 
 
 @pytest.mark.parametrize(
     "job",
     [
         {"runs-on": "self-hosted"},
+        {"runs-on": "ubuntu-homelab"},
+        {"runs-on": "macos-self-built"},
         {"runs-on": ["self-hosted", "linux"]},
         {"runs-on": {"group": "homelab"}},
         {
