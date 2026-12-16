@@ -303,9 +303,7 @@ def test_a_windows_path_link_is_not_navigated_or_opened(shell: zd.Shell, doc: Pa
     pages = len(shell.backend.pages)
     shell.handle_link("C:\\Users\\someone\\secret.md")
     assert len(shell.backend.pages) == pages
-    assert shell.opened == [
-        r"C:\Users\someone\secret.md"
-    ]  # only an injected opener sees it
+    assert shell.opened == []
 
 
 def test_copy_button_copies_that_block_only(shell: zd.Shell, doc: Path) -> None:
@@ -528,3 +526,55 @@ def test_native_shortcut_count_matches_the_menu() -> None:
     assert (
         zd.expected_accelerators(mac=True) == zd.expected_accelerators(mac=False) - 2
     )  # F1, F11
+
+
+def test_guard_scrolls_a_mangled_anchor_by_hand() -> None:
+    anchors: list[str] = []
+    blocked: list[str] = []
+    guard = zd.NavigationGuard(blocked.append)
+    guard.on_anchor = anchors.append
+    guard.expect_load()
+    assert guard.allow("about:blank")
+    assert guard.allow("about:blank%23smoke-heading") is False
+    assert anchors == ["smoke-heading"]
+    assert blocked == []
+    assert guard.allow("about:blankx%23a") is False  # not this document
+    assert blocked == ["about:blankx%23a"]
+
+
+def test_scroll_by_hand_quotes_the_id(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.scroll_to_anchor('a");alert(1);("')
+    assert 'getElementById("a\\");alert(1);(\\"")' in shell.backend.js[-1]
+
+
+def test_unsafe_and_local_file_links_open_nothing(
+    shell: zd.Shell, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell.open(doc)
+    data = doc.parent / "notes.txt"
+    data.write_text("x", "utf-8")
+    for uri in (
+        "javascript:alert(1)",
+        "ssh://host/",
+        "smb://host/share",
+        "vnc://host",
+        data.as_uri(),
+        "https://example.org/a\x00b",
+    ):
+        shell.handle_link(uri)
+    assert shell.opened == []
+    assert shell.path == doc.resolve()
+
+
+def test_an_error_in_the_policy_path_blocks_and_does_not_raise(
+    shell: zd.Shell, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell.open(doc)
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("policy blew up")
+
+    monkeypatch.setattr(zd, "_decide_click", boom)
+    shell.handle_link("https://example.org/")
+    assert shell.opened == []

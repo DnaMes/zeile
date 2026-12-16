@@ -32,6 +32,7 @@ import argparse
 import base64
 import functools
 import html
+import inspect
 import json
 import os
 import re
@@ -381,6 +382,7 @@ class NavigationGuard:
         self._expect = False
         self._doc_uri: str | None = None
         self.on_blocked = on_blocked or (lambda _uri: None)
+        self.on_anchor: Callable[[str], None] = lambda _fragment: None
         self.seen: list[str] = []  # for the self-test report; capped, truncated
         self.notes: list[str] = []  # engine-level diagnostics for the self-test report
 
@@ -401,12 +403,16 @@ class NavigationGuard:
                 self._expect = False
                 self._doc_uri = uri
                 return True
-            if (
-                self._doc_uri
-                and "#" in uri
-                and uri.split("#")[0] == self._doc_uri.split("#")[0]
-            ):
+            base = self._doc_uri.split("#")[0] if self._doc_uri else None
+            if base and "#" in uri and uri.split("#")[0] == base:
                 return True
+            # WKWebView resolves "#frag" against an about:blank page to
+            # "about:blank%23frag", which is no fragment navigation: scroll ourselves.
+            anchor = unquote(uri[len(base) + 3 :]) if base else ""
+            is_anchor = bool(base) and uri.startswith(base + "%23")
+        if is_anchor:
+            self.on_anchor(anchor)
+            return False
         self.on_blocked(uri)
         return False
 
@@ -425,9 +431,17 @@ class Backend(Protocol):
     def close(self) -> None: ...
 
 
+def _may_open_externally(uri: str) -> bool:
+    """http, https or mailto, and no control characters (a NUL cuts a URL short)."""
+    return (
+        urlparse(uri).scheme.lower() in EXTERNAL_SCHEMES
+        and re.search(r"[\x00-\x1f\x7f]", uri) is None
+    )
+
+
 def open_external(uri: str) -> bool:
     """Hand an http(s)/mailto link to the system browser; refuse everything else."""
-    if urlparse(uri).scheme.lower() not in EXTERNAL_SCHEMES:
+    if not _may_open_externally(uri):
         return False
     return bool(webbrowser.open(uri))
 
@@ -456,6 +470,17 @@ def system_prefers_dark() -> bool:
     except Exception:  # noqa: BLE001 - a missing preference is not an error
         pass
     return False
+
+
+def _decide_click(uri: str, document: Path):
+    """view.decide() for something the user clicked.
+
+    `user_navigation` exists once the audit-hardening policy lands; without it the
+    plain two-argument call is the same decision for every link this shell sees.
+    """
+    if "user_navigation" in inspect.signature(decide).parameters:
+        return decide(uri, document, user_navigation=True)
+    return decide(uri, document)
 
 
 class Shell:
@@ -545,19 +570,47 @@ class Shell:
 
     # -- links ------------------------------------------------------------- #
 
+    def scroll_to_anchor(self, fragment: str) -> None:
+        """Scroll to a heading id by hand; the id is quoted, never concatenated."""
+        if self.locked or not fragment:
+            return
+        target = json.dumps(fragment)
+        self.backend.run_js(
+            "(function(){var el=document.getElementById("
+            + target
+            + ");if(el){el.scrollIntoView();}})();"
+        )
+
     def handle_link(self, uri: str) -> None:
-        """A navigation the guard cancelled: do what view.decide() says, safely."""
+        """A navigation the guard cancelled: do what view.decide() says, safely.
+
+        Fail closed: the view already cancelled the load, so an exception anywhere
+        in the policy path leaves the page where it is.
+        """
         if self.locked or self.path is None:
             return
-        decision = decide(uri, self.path)
+        try:
+            self._handle_link(uri)
+        except Exception as exc:  # noqa: BLE001 - the navigation is blocked either way
+            print(f"zeile: blocked {uri[:80]!r}: {type(exc).__name__}", file=sys.stderr)
+
+    def _handle_link(self, uri: str) -> None:
+        assert self.path is not None
+        decision = _decide_click(uri, self.path)
         if decision.action is Action.COPY:
             self.copy_code_block(decision.copy_index)
         elif decision.action is Action.NAVIGATE and decision.target is not None:
             self.open(decision.target)
         elif decision.action is Action.EXTERNAL:
-            if not self.opener(uri):
+            # Re-checked here: older view.decide() versions called every non-local
+            # link EXTERNAL, and the opener must only ever see http(s) and mailto.
+            if not _may_open_externally(uri) or not self.opener(uri):
                 print(f"zeile: not opening {uri[:80]!r}", file=sys.stderr)
-        # Action.LOAD (the document itself, a local image link): nothing to do here.
+        # Everything else does nothing here: LOAD (the document itself, a local
+        # image), IGNORE (unsupported or unsafe scheme) and CONFIRM_OPEN (a local
+        # non-markdown file). The toolkit's confirmation dialog has OK as the
+        # default button and no German text, so unlike the GTK shell this one
+        # refuses instead of asking.
 
     def copy_code_block(self, index: int | None) -> None:
         # The index comes from our own markup; a hostile document spoofing a
@@ -1203,9 +1256,15 @@ class SelfTest:
         self.record("copy button flashed its done state", flashed is True, repr(flashed))
         d.backend.eval_js("document.querySelector('a.headerlink').click(), true")
         time.sleep(1.0)
-        frag = d.backend.eval_js("location.hash")
+        # WKWebView turns "#frag" on an about:blank page into "about:blank%23frag"
+        # (the guard scrolls by hand), so the hash is only checked where it moves.
+        state = d.backend.eval_js(
+            "JSON.stringify([location.hash, !!document.querySelector('h1')])"
+        )
         self.record(
-            "a heading anchor stays in the page", frag == "#smoke-heading", repr(frag)
+            "a heading anchor stays in the page",
+            state in ('["#smoke-heading",true]', '["",true]'),
+            repr(state),
         )
         self.record(
             "neither click reached the system opener",
@@ -1311,6 +1370,9 @@ class Driver:
         )
         self.guard.on_blocked = lambda uri: threading.Thread(
             target=self.shell.handle_link, args=(uri,), daemon=True
+        ).start()
+        self.guard.on_anchor = lambda fragment: threading.Thread(
+            target=self.shell.scroll_to_anchor, args=(fragment,), daemon=True
         ).start()
         self.window: Any = None
         self._booted = False
