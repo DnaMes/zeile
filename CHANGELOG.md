@@ -27,6 +27,11 @@ handler for `.md` files (#41).
   save; the diagram cache has a size limit.
 - The installer quotes paths correctly in the desktop entry and the launcher, so a space or
   special character in your home or checkout directory cannot break or hijack them.
+- A `file:` link whose decoded path is a Windows network path (`file:////host/share/x.md`,
+  `%5C%5Chost%5Cshare`, a doubly encoded one, or one with a NUL) is now ignored before zeile
+  touches the file system. On Windows that lookup could contact the host and leak the user's
+  NTLM credentials. The Windows and macOS shell applies the same rule, on the decoded text, to
+  local image paths in a document.
 
 ### Added
 

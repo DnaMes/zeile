@@ -100,3 +100,48 @@ def test_every_top_level_module_is_packaged(staging: str) -> None:
         assert re.search(rf"(?<![\w]){re.escape(module)}\b", text), (
             f"{module} not in {staging}"
         )
+
+
+# -- UNC and rooted paths hidden in a file: URI (Windows: SMB contact, NTLM leak) ---- #
+
+_UNC_URIS = [
+    "file:////host/share/x.md",
+    "file://///host/share/x.md",
+    "file:///%5C%5Chost%5Cshare%5Cx.md",
+    "file:///%2F%2Fhost%2Fshare%2Fx.png",
+    "file:///%255C%255Chost%255Cshare%255Cx.md",  # decoded twice by url2pathname
+    "file:////%5Chost/x.md",
+    "file:///%00.md",
+]
+
+
+def _nt_url2pathname(path: str) -> str:
+    """What nturl2path does for a path without a drive letter, for non-Windows runs."""
+    from urllib.parse import unquote
+
+    if path[:4] == "////":
+        path = path[2:]
+    return unquote("\\".join(path.split("/")))
+
+
+@pytest.mark.parametrize("uri", _UNC_URIS)
+def test_a_unc_path_in_a_file_uri_is_ignored_before_any_filesystem_access(
+    uri: str, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    import view
+
+    if sys.platform != "win32":
+        monkeypatch.setattr(view, "url2pathname", _nt_url2pathname)
+    resolved: list[str] = []
+    original = Path.resolve
+
+    def spy(self: Path, *args: object, **kwargs: object) -> Path:
+        resolved.append(str(self))
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    decision = decide(uri, doc)
+    assert decision.action is Action.IGNORE
+    assert not [r for r in resolved if "host" in r or "\\\\" in r or "\x00" in r], resolved

@@ -42,6 +42,10 @@ def test_self_test_passes_in_a_real_webview(tmp_path: Path) -> None:
     )
     print(result.stdout)
     print(result.stderr, file=sys.stderr)
+    assert report.exists(), (
+        f"no self-test report: exit {result.returncode}\n"
+        f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"
+    )
     data = json.loads(report.read_text(encoding="utf-8"))
     failed = [r for r in data["results"] if not r["ok"]]
     assert result.returncode == 0 and data["ok"] and not failed, failed

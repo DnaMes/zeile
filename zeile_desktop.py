@@ -42,7 +42,7 @@ import time
 import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol
 from urllib.parse import unquote, urlparse
 
@@ -238,6 +238,23 @@ def tiny_png() -> bytes:
 _IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")', re.IGNORECASE)
 
 
+def is_plain_relative_path(decoded: str) -> bool:
+    """True for a path that stays relative on every platform, judged on the decoded text.
+
+    Both the Windows and the POSIX reading must agree: no NUL, no leading `//` or
+    `\\\\` (UNC, device paths), nothing rooted or drive-qualified, no colon (drive
+    letters, NTFS streams). `..` is left to the caller's resolve() + is_relative_to().
+    """
+    if not decoded or "\x00" in decoded or ":" in decoded:
+        return False
+    if decoded.startswith(("//", "\\\\")):
+        return False
+    windows = PureWindowsPath(decoded)
+    if windows.anchor or windows.drive or windows.root:
+        return False
+    return not PurePosixPath(decoded).is_absolute()
+
+
 def inline_local_images(page: str, document: Path) -> str:
     """Replace relative <img src> with data: URIs read here, in Python.
 
@@ -251,13 +268,19 @@ def inline_local_images(page: str, document: Path) -> str:
     def repl(match: re.Match[str]) -> str:
         raw = html.unescape(match.group(2))
         parsed = urlparse(raw)
-        if parsed.scheme or parsed.netloc or raw.startswith(("/", "\\")) or not parsed.path:
+        if parsed.scheme or parsed.netloc or not parsed.path:
             return match.group(0)
-        suffix = Path(parsed.path).suffix.lower()
+        # Decode first, check second: %5C%5Chost%5Cshare, %2F%2Fhost and %43:%5C all
+        # turn into UNC, rooted or drive paths here, and resolve() on one of those
+        # would contact the host (SMB, NTLM) before is_relative_to() could say no.
+        decoded = unquote(parsed.path)
+        if not is_plain_relative_path(decoded):
+            return match.group(0)
+        suffix = Path(decoded).suffix.lower()
         if suffix not in _IMAGE_MIME:
             return match.group(0)
         try:
-            target = (document.parent / unquote(parsed.path)).resolve()
+            target = (document.parent / decoded).resolve()
             if not target.is_relative_to(document.parent) or not target.is_file():
                 return match.group(0)
             if target.stat().st_size > MAX_INLINE_IMAGE_BYTES:
@@ -384,6 +407,8 @@ class NavigationGuard:
         self.on_anchor: Callable[[str], None] = lambda _fragment: None
         self.seen: list[str] = []  # for the self-test report; capped, truncated
         self.notes: list[str] = []  # engine-level diagnostics for the self-test report
+        self.resource_requests = 0  # WebView2: every WebResourceRequested invocation
+        self.blocked_requests = 0  # ... of which answered 403
 
     def expect_load(self) -> None:
         with self._lock:
@@ -791,6 +816,7 @@ def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
                 # Second layer under the guard and the CSP: the engine itself answers
                 # every request that is not one of our own data: pages, so nothing
                 # (image, fetch, navigation, redirect) ever reaches the network stack.
+                guard.resource_requests += 1
                 try:
                     uri = str(args.Request.Uri)
                     if uri.lower().startswith(("data:", "about:")):
@@ -798,6 +824,7 @@ def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
                     args.Response = core.Environment.CreateWebResourceResponse(
                         None, 403, "Blocked by zeile", ""
                     )
+                    guard.blocked_requests += 1
                     guard.note(f"blocked request {uri[:80]}")
                 except Exception as exc:  # noqa: BLE001
                     guard.note(f"request filter failed: {exc!r}")
@@ -807,6 +834,15 @@ def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
                     f"NavigationCompleted ok={args.IsSuccess} status={args.WebErrorStatus}"
                 )
 
+            # WebView2 raises WebResourceRequested only for registered filters. pywebview
+            # registers one itself; this one is ours, made before any load, and a failure
+            # here (an exception) fails the whole hardening closed.
+            from Microsoft.Web.WebView2.Core import (  # type: ignore[import-not-found]
+                CoreWebView2WebResourceContext,
+            )
+
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
+            notes.append("request filter registered")
             webview.NavigationStarting += on_navigation_starting
             core.FrameNavigationStarting += on_frame_navigation
             core.WebResourceRequested += on_resource_requested
@@ -875,12 +911,20 @@ def _apply_windows_accelerators(form: Any) -> int:
     return applied
 
 
+_MAC_DELEGATE_CLASS: Any = None
+
+
 def _mac_navigation_delegate_class() -> Any:
     """A pywebview BrowserDelegate that also sets allowsContentJavaScript=False.
 
     WKWebView copies its configuration at creation, so the only place to switch
-    script off after the fact is the per-navigation WKWebpagePreferences.
+    script off after the fact is the per-navigation WKWebpagePreferences. The
+    Objective-C class is registered once per process (PyObjC refuses a second class
+    of the same name); each delegate instance carries its own guard.
     """
+    global _MAC_DELEGATE_CLASS
+    if _MAC_DELEGATE_CLASS is not None:
+        return _MAC_DELEGATE_CLASS
     import WebKit  # type: ignore[import-not-found]
     from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
 
@@ -904,6 +948,7 @@ def _mac_navigation_delegate_class() -> Any:
             )
             handler(policy, preferences)
 
+    _MAC_DELEGATE_CLASS = ZeileNavigationDelegate
     return ZeileNavigationDelegate
 
 
@@ -920,9 +965,8 @@ def harden_macos(window: Any, guard: NavigationGuard) -> list[str]:
     def apply() -> None:
         try:
             instance = BrowserView.instances[window.uid]
-            cls = _mac_navigation_delegate_class()
-            cls.guard = guard
-            delegate = cls.alloc().init()
+            delegate = _mac_navigation_delegate_class().alloc().init()
+            delegate.guard = guard
             _MAC_DELEGATES.append(delegate)  # the webview holds its delegates weakly
             instance.webview.setNavigationDelegate_(delegate)
             instance.webview.setUIDelegate_(delegate)
@@ -1026,7 +1070,10 @@ class PywebviewBackend:
             from System import Func, Type  # type: ignore[import-not-found]
             from System.Windows.Forms import Clipboard  # type: ignore[import-not-found]
 
-            self.window.native.Invoke(Func[Type](lambda: Clipboard.SetText(text)))
+            # SetText("") raises ArgumentNullException (an empty code block)
+            self.window.native.Invoke(
+                Func[Type](lambda: Clipboard.SetText(text) if text else Clipboard.Clear())
+            )
         elif sys.platform == "darwin":
             import AppKit  # type: ignore[import-not-found]
 
@@ -1286,6 +1333,26 @@ class SelfTest:
             not server.hits,
             f"hits={server.hits}",
         )
+        d.window.events.loaded.clear()
+        blocked_before = d.guard.blocked_requests
+        bare = (
+            "<!DOCTYPE html><html><body>"
+            f"<img src='http://127.0.0.1:{server.port}/bare.png'></body></html>"
+        )
+        self.record("page without CSP loads", self._load_raw(bare))
+        time.sleep(1.5)
+        self.record(
+            "no CSP, no script: remote <img> sent no request",
+            not server.hits,
+            f"hits={server.hits}",
+        )
+        if sys.platform == "win32":
+            fired = d.guard.blocked_requests - blocked_before
+            self.record(
+                "WebView2 request filter fired and answered the remote <img> with 403",
+                fired >= 1,
+                f"blocked={fired} invocations={d.guard.resource_requests}",
+            )
 
     def _navigation_check(self, server: _HitCounter, external: list[str]) -> None:
         d = self.driver

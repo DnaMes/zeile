@@ -82,7 +82,12 @@ def _decide(uri: str, document: Path, user_navigation: bool) -> Decision:
         match = _COPY_URI_RE.fullmatch(uri)
         return Decision(Action.COPY, copy_index=int(match.group(1)) if match else None)
     if scheme == "file" and parsed.netloc in ("", "localhost"):
-        target = Path(url2pathname(unquote(parsed.path))).resolve()
+        text = url2pathname(unquote(parsed.path))
+        # Decoded %5C%5Chost%5Cshare and file:////host/share are UNC paths: on Windows
+        # resolve() would contact the host (SMB, NTLM) before any containment check.
+        if "\x00" in text or text.startswith(("\\\\", "//")):
+            return Decision(Action.IGNORE)
+        target = Path(text).resolve()
         action = classify_local_target(target, document)
         if action == "navigate":
             return Decision(Action.NAVIGATE, target=target)

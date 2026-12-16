@@ -12,9 +12,20 @@ from __future__ import annotations
 
 import gettext
 import os
+import plistlib
 import subprocess
 import sys
 from pathlib import Path
+from xml.parsers.expat import ExpatError
+
+
+def _apple_languages(exported: bytes) -> list[str] | None:
+    """The ordered AppleLanguages of a `defaults export` plist, as gettext names."""
+    languages = plistlib.loads(exported).get("AppleLanguages")
+    if not isinstance(languages, list):
+        return None
+    names = [x.strip().replace("-", "_") for x in languages if isinstance(x, str)]
+    return [n for n in names if n] or None
 
 
 def system_languages() -> list[str] | None:
@@ -37,16 +48,13 @@ def system_languages() -> list[str] | None:
             return [name] if name else None
         if sys.platform == "darwin":
             out = subprocess.run(
-                ["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
+                ["/usr/bin/defaults", "export", "-g", "-"],
                 capture_output=True,
-                text=True,
                 timeout=5,
                 check=True,
             ).stdout
-            # ( "de-DE", "en-US" ) -> the first quoted entry
-            first = out.split('"')[1] if '"' in out else out.strip("() \n,").split(",")[0]
-            return [first.replace("-", "_")] if first else None
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return _apple_languages(out)
+    except (OSError, ValueError, ExpatError, subprocess.SubprocessError):
         return None
     return None
 

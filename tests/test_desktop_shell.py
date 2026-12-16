@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -166,6 +167,61 @@ def test_local_images_are_inlined_and_nothing_else(tmp_path: Path) -> None:
     assert 'src="doc.txt"' in out
     assert 'src="/etc/passwd.png"' in out
     assert 'src="missing.png"' in out
+
+
+_HOSTILE_SRCS = [
+    "%5C%5Chost%5Cshare%5Cx.png",
+    "%5c%5chost%5cshare%5cx.png",
+    "%2F%2Fhost%2Fshare%2Fx.png",
+    "%2F%2Fhost/share/x.png",
+    "%43:%5Cx.png",
+    "%43%3A%5Cx.png",
+    "%2Fetc%2Fpasswd.png",
+    "%5Cwindows%5Cx.png",
+    "x.png%00.png",
+    "dir%3Ax.png",
+    "..%2F..%2Foutside.png",
+]
+
+
+@pytest.mark.parametrize("src", _HOSTILE_SRCS)
+def test_an_encoded_unc_rooted_or_drive_path_never_reaches_the_filesystem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, src: str
+) -> None:
+    doc = tmp_path / "doc.md"
+    doc.write_text("x", "utf-8")
+    (tmp_path.parent / "outside.png").write_bytes(PNG)
+    touched: list[str] = []
+    original = Path.resolve
+
+    def spy(self: Path, *args: Any, **kwargs: Any) -> Path:
+        touched.append(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    page = f'<img src="{src}">'
+    assert zd.inline_local_images(page, doc) == page
+    # only the document itself was ever resolved: nothing decoded from the src was
+    assert len(touched) <= 2, touched
+    assert not [t for t in touched if "host" in t or "passwd" in t or "windows" in t], (
+        touched
+    )
+
+
+def test_plain_relative_paths_pass_the_decoded_check() -> None:
+    for ok in ("a.png", "sub/a b.png", "sub\\a.png", "../up.png", "a%b.png"):
+        assert zd.is_plain_relative_path(ok), ok
+    for bad in (
+        "",
+        "\\\\h\\s\\a.png",
+        "//h/s/a.png",
+        "/a.png",
+        "\\a.png",
+        "C:\\a.png",
+        "c:a.png",
+        "a\x00.png",
+    ):
+        assert not zd.is_plain_relative_path(bad), bad
 
 
 def test_oversized_images_stay_untouched(
@@ -376,26 +432,35 @@ def test_shortcut_overview_names_the_platform_modifier() -> None:
 # -- per-user settings location ---------------------------------------------- #
 
 
-@pytest.mark.parametrize(
-    ("platform", "expected"),
-    [
-        ("win32", Path("APPDATA-DIR") / "zeile" / "settings.json"),
-        (
-            "darwin",
-            Path.home() / "Library" / "Application Support" / "zeile" / "settings.json",
-        ),
-        ("linux", Path("xdg") / "zeile" / "settings.json"),
-    ],
-)
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
 def test_settings_live_in_each_platforms_user_config_dir(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, expected: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str
 ) -> None:
+    expected_base = {
+        "win32": tmp_path / "appdata",
+        "darwin": Path.home() / "Library" / "Application Support",
+        "linux": tmp_path / "xdg",
+    }[platform]
     monkeypatch.setattr(sys, "platform", platform)
-    monkeypatch.setenv("APPDATA", "APPDATA-DIR")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # must be absolute
-    if platform == "linux":
-        expected = tmp_path / expected
-    assert preferences._default_settings_path() == expected
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert preferences._default_settings_path() == expected_base / "zeile" / "settings.json"
+
+
+@pytest.mark.parametrize("appdata", ["", "relative-dir", "."])
+def test_a_relative_appdata_falls_back_to_the_home_directory(
+    monkeypatch: pytest.MonkeyPatch, appdata: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", appdata)
+    home_based = Path.home() / "AppData" / "Roaming" / "zeile" / "settings.json"
+    assert preferences._default_settings_path() == home_based
+
+
+def _apple_plist(*languages: str) -> bytes:
+    import plistlib
+
+    return plistlib.dumps({"AppleLanguages": list(languages), "Other": 1})
 
 
 def test_german_is_picked_up_where_no_locale_variable_is_set(
@@ -408,15 +473,43 @@ def test_german_is_picked_up_where_no_locale_variable_is_set(
     for name in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(sys, "platform", "darwin")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=_apple_plist("de-DE", "en-US"))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert i18n.system_languages() == ["de_DE", "en_US"]  # the whole ordered list
+    assert calls[0][1:3] == ["export", "-g"]
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    assert i18n.system_languages() is None
+
+
+def test_apple_languages_are_read_as_a_plist_not_by_quote_hunting() -> None:
+    import i18n
+
+    # An unquoted first entry used to be skipped in favour of a later quoted one.
+    assert i18n._apple_languages(_apple_plist(" de ", "zh-Hans-CN")) == ["de", "zh_Hans_CN"]
+    assert i18n._apple_languages(_apple_plist()) is None
+    assert i18n._apple_languages(b"<plist><dict/></plist>") is None
+
+
+def test_a_broken_defaults_export_means_no_language_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    import i18n
+
+    for name in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *a, **k: subprocess.CompletedProcess(
-            a, 0, stdout='(\n    "de-DE",\n    "en-US"\n)\n'
-        ),
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, stdout=b"<plist><dict>"),
     )
-    assert i18n.system_languages() == ["de_DE"]
-    monkeypatch.setenv("LANG", "en_US.UTF-8")
     assert i18n.system_languages() is None
 
 
@@ -580,3 +673,80 @@ def test_an_error_in_the_policy_path_blocks_and_does_not_raise(
     monkeypatch.setattr(zd, "decide", boom)
     shell.handle_link("https://example.org/")
     assert shell.opened == []
+
+
+# -- WebView2 request filter (fakes for the .NET objects) -------------------- #
+
+
+class _Ev:
+    def __init__(self, log: list[str], name: str) -> None:
+        self._log, self._name = log, name
+
+    def __iadd__(self, _handler: Any) -> _Ev:
+        self._log.append(f"subscribe {self._name}")
+        return self
+
+
+def _fake_webview2(
+    monkeypatch: pytest.MonkeyPatch, *, filter_raises: bool
+) -> tuple[Any, list[str]]:
+    import types
+
+    log: list[str] = []
+
+    class _Func:
+        def __class_getitem__(cls, _item: Any) -> Any:
+            return lambda fn: fn
+
+    def add_filter(uri: str, context: Any) -> None:
+        if filter_raises:
+            raise RuntimeError("filter refused")
+        log.append(f"filter {uri} {context}")
+
+    core = types.SimpleNamespace(
+        Settings=types.SimpleNamespace(),
+        FrameNavigationStarting=_Ev(log, "FrameNavigationStarting"),
+        WebResourceRequested=_Ev(log, "WebResourceRequested"),
+        NavigationCompleted=_Ev(log, "NavigationCompleted"),
+        AddWebResourceRequestedFilter=add_filter,
+    )
+    webview = types.SimpleNamespace(
+        CoreWebView2=core, NavigationStarting=_Ev(log, "NavigationStarting")
+    )
+    form = types.SimpleNamespace(
+        browser=types.SimpleNamespace(webview=webview), Invoke=lambda fn: fn()
+    )
+    window = types.SimpleNamespace(native=form)
+    system = types.ModuleType("System")
+    system.Func, system.Type = _Func, object  # type: ignore[attr-defined]
+    ctx = types.SimpleNamespace(All="All")
+    core_mod = types.ModuleType("Microsoft.Web.WebView2.Core")
+    core_mod.CoreWebView2WebResourceContext = ctx  # type: ignore[attr-defined]
+    for name, mod in (
+        ("System", system),
+        ("Microsoft", types.ModuleType("Microsoft")),
+        ("Microsoft.Web", types.ModuleType("Microsoft.Web")),
+        ("Microsoft.Web.WebView2", types.ModuleType("Microsoft.Web.WebView2")),
+        ("Microsoft.Web.WebView2.Core", core_mod),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setattr(zd, "_apply_windows_accelerators", lambda _form: 0)
+    return window, log
+
+
+def test_the_webview2_request_filter_is_registered_before_the_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, log = _fake_webview2(monkeypatch, filter_raises=False)
+    notes = zd.harden_windows(window, zd.NavigationGuard())
+    assert "request filter registered" in notes
+    assert log.index("filter * All") < log.index("subscribe WebResourceRequested")
+
+
+def test_a_failing_request_filter_fails_hardening_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, log = _fake_webview2(monkeypatch, filter_raises=True)
+    with pytest.raises(zd.HardeningError, match="filter refused"):
+        zd.harden_windows(window, zd.NavigationGuard())
+    assert "subscribe WebResourceRequested" not in log

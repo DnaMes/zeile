@@ -200,14 +200,20 @@ jobs:
           mkdir "$RUNNER_TEMP/unzip"
           ditto -x -k "$base.zip" "$RUNNER_TEMP/unzip"
           codesign --verify --deep --strict "$RUNNER_TEMP/unzip/zeile.app"
+          rc=0
           "$RUNNER_TEMP/unzip/zeile.app/Contents/MacOS/zeile" --self-test --self-test-report "$RUNNER_TEMP/zip-report.json" || rc=$?
           cat "$RUNNER_TEMP/zip-report.json" || true
-          test "${rc:-0}" = 0
+          test "$rc" = 0
           hdiutil attach "$base.dmg" -mountpoint "$RUNNER_TEMP/dmg" -nobrowse -quiet
           test -d "$RUNNER_TEMP/dmg/zeile.app"
           test -L "$RUNNER_TEMP/dmg/Applications"
           codesign --verify --deep --strict "$RUNNER_TEMP/dmg/zeile.app"
+          # Start the app that is inside the mounted image, then always detach.
+          rc=0
+          "$RUNNER_TEMP/dmg/zeile.app/Contents/MacOS/zeile" --self-test --self-test-report "$RUNNER_TEMP/dmg-report.json" || rc=$?
+          cat "$RUNNER_TEMP/dmg-report.json" || true
           hdiutil detach "$RUNNER_TEMP/dmg" -quiet
+          test "$rc" = 0
 
       - name: Package artefacts
         uses: actions/upload-artifact@v4

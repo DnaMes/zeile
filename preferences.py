@@ -109,7 +109,8 @@ _WINDOW_MIN, _WINDOW_MAX = 200, 10000
 def _default_settings_path() -> Path:
     """The per-user settings file, in each platform's normal config directory."""
     if sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        appdata = Path(os.environ.get("APPDATA") or "")
+        base = appdata if appdata.is_absolute() else Path.home() / "AppData" / "Roaming"
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:

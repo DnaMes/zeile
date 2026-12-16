@@ -158,7 +158,7 @@ def test_desktop_packages_ride_the_release_with_checksums() -> None:
     for suffix in ("zip", "exe", "dmg"):
         assert f"*.{suffix}" in upload["run"], suffix
 
-    with open(".github/workflows/build-desktop.yml", encoding="utf-8") as fh:
+    with open(WORKFLOWS / "build-desktop.yml", encoding="utf-8") as fh:
         build = yaml.safe_load(fh)
     triggers = build.get(True) or build["on"]  # PyYAML reads the key `on` as True
     assert {"push", "pull_request", "workflow_call"} <= set(triggers)
