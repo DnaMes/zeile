@@ -418,3 +418,113 @@ def test_german_is_picked_up_where_no_locale_variable_is_set(
     assert i18n.system_languages() == ["de_DE"]
     monkeypatch.setenv("LANG", "en_US.UTF-8")
     assert i18n.system_languages() is None
+
+
+# -- fail closed ------------------------------------------------------------- #
+
+
+class _Event:
+    def __init__(self, value: bool = True) -> None:
+        self.value = value
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self.value
+
+    def clear(self) -> None:
+        pass
+
+
+class _Events:
+    def __init__(self, loaded: bool = True) -> None:
+        self.loaded = _Event(loaded)
+
+
+class FakeWindow:
+    def __init__(self, loaded: bool = True) -> None:
+        self.events = _Events(loaded)
+        self.pages: list[str] = []
+        self.destroyed = False
+
+    def load_html(self, page: str, base_uri: str = "") -> None:
+        self.pages.append(page)
+
+    def destroy(self) -> None:
+        self.destroyed = True
+
+
+def _driver(window: FakeWindow, doc: Path, tmp_path: Path) -> zd.Driver:
+    args = zd.parse_args([str(doc)])
+    driver = zd.Driver(args, dict(SETTINGS), tmp_path / "settings.json")
+    driver.window = window
+    driver.backend.window = window
+    return driver
+
+
+def test_a_webview_that_cannot_be_hardened_never_shows_the_document(
+    tmp_path: Path, doc: Path
+) -> None:
+    window = FakeWindow()
+    driver = _driver(window, doc, tmp_path)
+
+    def refuse() -> list[str]:
+        raise zd.HardeningError("IsScriptEnabled is still on")
+
+    driver.backend.harden = refuse  # type: ignore[method-assign]
+    driver._boot()
+    assert driver.exit_code == zd.EXIT_FAIL_CLOSED
+    assert driver.shell.locked
+    assert len(window.pages) == 1 and "cannot make this web view safe" in window.pages[0]
+    assert (
+        "IsScriptEnabled is still on" in window.pages[0] and "Title" not in window.pages[0]
+    )
+    driver.shell.open(doc)
+    driver.shell.dispatch("reload")
+    assert len(window.pages) == 1  # still only the error page
+
+
+def test_a_canary_that_ran_fails_closed(tmp_path: Path, doc: Path) -> None:
+    window = FakeWindow()
+    driver = _driver(window, doc, tmp_path)
+    driver.backend.harden = lambda: []  # type: ignore[method-assign]
+    driver.backend.eval_js = lambda js: False  # type: ignore[method-assign]  # script ran
+    driver._boot()
+    assert driver.shell.locked and driver.exit_code == zd.EXIT_FAIL_CLOSED
+    assert all("Title" not in page for page in window.pages)
+
+
+def test_a_canary_page_that_never_loads_fails_closed(tmp_path: Path, doc: Path) -> None:
+    window = FakeWindow(loaded=False)
+    driver = _driver(window, doc, tmp_path)
+    driver.backend.harden = lambda: []  # type: ignore[method-assign]
+    driver._boot()
+    assert driver.shell.locked and driver.exit_code == zd.EXIT_FAIL_CLOSED
+
+
+def test_a_hardened_webview_opens_the_document(
+    tmp_path: Path, doc: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NoThread:  # the file-watcher thread would poll forever
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def start(self) -> None:
+            pass
+
+    monkeypatch.setattr(zd.threading, "Thread", NoThread)
+    window = FakeWindow()
+    driver = _driver(window, doc, tmp_path)
+    driver.backend.harden = lambda: []  # type: ignore[method-assign]
+    driver.backend.eval_js = lambda js: True  # type: ignore[method-assign]
+    driver.backend.set_title = lambda title: None  # type: ignore[method-assign]
+    driver._boot()
+    assert not driver.shell.locked and driver.exit_code == 0
+    assert "Title" in window.pages[-1]
+
+
+def test_native_shortcut_count_matches_the_menu() -> None:
+    assert zd.expected_accelerators(mac=False) == len(
+        [i for i in zd.flat_menu_items() if i.accel]
+    )
+    assert (
+        zd.expected_accelerators(mac=True) == zd.expected_accelerators(mac=False) - 2
+    )  # F1, F11

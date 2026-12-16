@@ -208,6 +208,19 @@ def accel_text(accel: str, *, mac: bool) -> str:
     return accel.replace("Mod", "Cmd" if mac else "Ctrl")
 
 
+def _is_function_key(key: str) -> bool:
+    return re.fullmatch(r"F\d+", key) is not None
+
+
+def expected_accelerators(*, mac: bool) -> int:
+    """How many menu items a native shell can give a shortcut (macOS skips F-keys)."""
+    return sum(
+        1
+        for i in flat_menu_items()
+        if i.accel and not (mac and _is_function_key(parse_accel(i.accel)[1]))
+    )
+
+
 def shortcut_overview(*, mac: bool) -> str:
     rows = [
         f"{accel_text(i.accel, mac=mac)}\t{i.label}" for i in flat_menu_items() if i.accel
@@ -764,7 +777,7 @@ def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
                 on_navigation_completed,
             )
             outcome["notes"] = notes
-            _apply_windows_accelerators(form)
+            notes.append(f"accelerators={_apply_windows_accelerators(form)}")
         except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
             outcome["error"] = exc
 
@@ -784,7 +797,7 @@ _WIN_KEYS = {
 }
 
 
-def _apply_windows_accelerators(form: Any) -> None:
+def _apply_windows_accelerators(form: Any) -> int:
     """Give the pywebview menu items their shortcuts (pywebview has no accelerators)."""
     import System  # type: ignore[import-not-found]
     from System.Windows.Forms import Keys, MenuStrip  # type: ignore[import-not-found]
@@ -802,11 +815,15 @@ def _apply_windows_accelerators(form: Any) -> None:
             value |= int(Keys.Shift)
         table[item.label] = value
 
+    applied = 0
+
     def walk(items: Any) -> None:
+        nonlocal applied
         for entry in items:
             text = str(getattr(entry, "Text", ""))
             if text in table and entry.DropDownItems.Count == 0:
                 entry.ShortcutKeys = System.Enum.ToObject(Keys, table[text])
+                applied += 1
             drop = getattr(entry, "DropDownItems", None)
             if drop is not None:
                 walk(drop)
@@ -814,6 +831,7 @@ def _apply_windows_accelerators(form: Any) -> None:
     for control in form.Controls:
         if isinstance(control, MenuStrip):
             walk(control.Items)
+    return applied
 
 
 def _mac_navigation_delegate_class() -> Any:
@@ -871,7 +889,7 @@ def harden_macos(window: Any, guard: NavigationGuard) -> list[str]:
                 instance.webview.navigationDelegate() is delegate,
                 "could not install the navigation delegate",
             )
-            _apply_mac_accelerators()
+            outcome["accelerators"] = _apply_mac_accelerators()
         except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
             outcome["error"] = exc
         finally:
@@ -881,10 +899,10 @@ def harden_macos(window: Any, guard: NavigationGuard) -> list[str]:
     _check(done.wait(20), "timed out installing the WKWebView policy")
     if "error" in outcome:
         raise HardeningError(f"WKWebView hardening failed: {outcome['error']}")
-    return []
+    return [f"accelerators={outcome['accelerators']}"]
 
 
-def _apply_mac_accelerators() -> None:
+def _apply_mac_accelerators() -> int:
     import AppKit  # type: ignore[import-not-found]
 
     table: dict[str, tuple[str, int]] = {}
@@ -892,26 +910,31 @@ def _apply_mac_accelerators() -> None:
         if not item.accel:
             continue
         mods, key = parse_accel(item.accel)
-        if key.startswith("F") and len(key) > 1:
-            continue  # function keys: macOS reserves most of them
+        if _is_function_key(key):
+            continue  # macOS reserves most function keys
         mask = AppKit.NSEventModifierFlagCommand if "mod" in mods else 0
         if "shift" in mods:
             mask |= AppKit.NSEventModifierFlagShift
         table[item.label] = ("+" if key == "=" else key, mask)
 
+    applied = 0
+
     def walk(menu: Any) -> None:
+        nonlocal applied
         for entry in menu.itemArray():
             title = str(entry.title())
             if title in table and entry.submenu() is None:
                 key, mask = table[title]
                 entry.setKeyEquivalent_(key)
                 entry.setKeyEquivalentModifierMask_(mask)
+                applied += 1
             if entry.submenu() is not None:
                 walk(entry.submenu())
 
     main_menu = AppKit.NSApp.mainMenu()
     if main_menu is not None:
         walk(main_menu)
+    return applied
 
 
 class PywebviewBackend:
@@ -969,6 +992,26 @@ class PywebviewBackend:
             board = AppKit.NSPasteboard.generalPasteboard()
             board.clearContents()
             board.setString_forType_(text, AppKit.NSPasteboardTypeString)
+
+    def read_clipboard(self) -> str:
+        """Only the self-test reads the clipboard back."""
+        if sys.platform == "win32":
+            from System import Func, Type  # type: ignore[import-not-found]
+            from System.Windows.Forms import Clipboard  # type: ignore[import-not-found]
+
+            box: list[str] = []
+            self.window.native.Invoke(
+                Func[Type](lambda: box.append(str(Clipboard.GetText())))
+            )
+            return box[0] if box else ""
+        import AppKit  # type: ignore[import-not-found]
+
+        return str(
+            AppKit.NSPasteboard.generalPasteboard().stringForType_(
+                AppKit.NSPasteboardTypeString
+            )
+            or ""
+        )
 
     def choose_file(self, start_dir: Path | None) -> Path | None:
         import webview
@@ -1132,6 +1175,43 @@ class SelfTest:
         self.record("document <script> and onerror did not run", bool(no_script))
         time.sleep(1.5)  # a beacon, if any, has been sent by now
         self.record("remote <img> sent no request", not server.hits, f"hits={server.hits}")
+        self._click_checks(external)
+
+    def _click_checks(self, external: list[str]) -> None:
+        """Real clicks in the real engine: the copy button and a heading anchor."""
+        d = self.driver
+        mac = sys.platform == "darwin"
+        expected = expected_accelerators(mac=mac)
+        applied = [n for n in d.hardening_notes if n.startswith("accelerators=")]
+        self.record(
+            "menu shortcuts applied to the native menu",
+            applied == [f"accelerators={expected}"],
+            f"expected={expected} notes={d.hardening_notes}",
+        )
+        before = len(external)
+        d.backend.eval_js("document.querySelector('a.code-copy').click(), true")
+        time.sleep(1.0)
+        clip = d.backend.read_clipboard()
+        self.record(
+            "copy button put the code block on the clipboard",
+            "smoke payload" in clip,
+            repr(clip),
+        )
+        flashed = d.backend.eval_js(
+            "document.querySelector('a.code-copy').classList.contains('copied')"
+        )
+        self.record("copy button flashed its done state", flashed is True, repr(flashed))
+        d.backend.eval_js("document.querySelector('a.headerlink').click(), true")
+        time.sleep(1.0)
+        frag = d.backend.eval_js("location.hash")
+        self.record(
+            "a heading anchor stays in the page", frag == "#smoke-heading", repr(frag)
+        )
+        self.record(
+            "neither click reached the system opener",
+            len(external) == before,
+            repr(external),
+        )
 
     def _native_layer_check(self, server: _HitCounter) -> None:
         """The webview's own script switch, with CSP and sanitizer out of the way."""
@@ -1235,6 +1315,7 @@ class Driver:
         self.window: Any = None
         self._booted = False
         self.size: tuple[int, int] | None = None
+        self.hardening_notes: list[str] = []
 
     def attach(self, window: Any) -> None:
         self.window = window
@@ -1272,7 +1353,7 @@ class Driver:
 
     def _boot(self) -> None:
         try:
-            notes = self.backend.harden()
+            notes = self.hardening_notes = self.backend.harden()
             self.window.events.loaded.clear()
             self.backend.load_html(CANARY_HTML)
             _check(self.window.events.loaded.wait(20), "the canary page did not load")
