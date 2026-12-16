@@ -14,6 +14,16 @@ Versioning: [Semantic Versioning](https://semver.org/).
   versions. The AppImage now carries the copyright file of every Debian package it was built from
   (`share/doc/<package>/copyright`) and the list of their versions.
 
+### Fixed
+
+- With `--enable-mermaid`, a symlink planted where zeile keeps its working directory is no longer
+  followed, and `mmdc` is found even when `PATH` holds a relative entry (#43).
+- A link to a symlink of the open document now re-renders instead of showing the raw markdown, and
+  so does a page-started refresh (#43).
+- On macOS, ranking English above German in the system languages now keeps zeile in English (#46).
+- Exporting a PDF closes the search bar first, and asks before replacing a file that appeared
+  while the PDF was being made (#46).
+
 ## [0.6.0] — 2026-12-16
 
 ### Security

@@ -1090,12 +1090,18 @@ class Shell:
             )
             if target is None:
                 return False  # cancelled
+        # The save dialog asks about a name that is already taken; the name made below,
+        # and a file that appears while the PDF is being made, were never asked about.
+        approved = target.exists()
         if target.suffix.lower() != ".pdf":
-            # The save dialog checked for an overwrite of the name the user typed, not of
-            # this one, so a file that is already here is only replaced after asking.
             target = target.with_name(target.name + ".pdf")
-            if target.exists() and not self._ask_replace(target):
-                return False
+            approved = False
+            if target.exists():
+                if not self._ask_replace(target):
+                    return False
+                approved = True
+        # The search bar and its highlights are page content: they would print.
+        self.find_close()
         # Written beside the target and moved over it only when complete, so a failure
         # (disk full, a crash, a refused write) never touches an existing file.
         part = target.with_name(f".zeile-{secrets.token_hex(4)}.pdf")
@@ -1103,13 +1109,20 @@ class Shell:
             done = bool(self.backend.export_pdf(part))
             with part.open("rb") as written:
                 done = done and written.read(5) == b"%PDF-"
+            # ponytail: exists() then replace() leaves microseconds, not the seconds the
+            # PDF takes; os.link() would close it but not every filesystem has it.
+            if done and not approved and target.exists() and not self._ask_replace(target):
+                return False
             if done:
                 os.replace(part, target)
         except Exception as exc:  # noqa: BLE001 - reported to the user below
             print(f"zeile: PDF export failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             done = False
         finally:
-            part.unlink(missing_ok=True)
+            try:
+                part.unlink(missing_ok=True)
+            except OSError as exc:  # must not hide the result (or the failure dialog)
+                print(f"zeile: could not remove {part.name}: {exc}", file=sys.stderr)
         if not done:
             self.backend.show_message(_("Export PDF"), _("Could not export the PDF"))
         return done

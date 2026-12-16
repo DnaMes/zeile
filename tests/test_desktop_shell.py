@@ -1415,6 +1415,63 @@ def test_a_successful_export_replaces_the_original_in_one_step(
     assert target.read_bytes() == b"%PDF-1.7 fake"
 
 
+def test_exporting_closes_the_find_bar_first(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    backend = shell.backend
+    seen: list[list[str]] = []
+    real = backend.export_pdf
+
+    def export(part: Path) -> bool:
+        seen.append(list(backend.js))  # type: ignore[attr-defined]
+        return real(part)
+
+    backend.export_pdf = export  # type: ignore[method-assign]
+    assert shell.export_pdf(tmp_path / "f.pdf") is True
+    assert "zeileFind.close();" in seen[0]  # already gone while the page is captured
+    assert shell._find_open is False
+
+
+def test_a_file_that_appears_during_the_export_is_asked_about(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    target = tmp_path / "late.pdf"
+    real = shell.backend.export_pdf
+
+    def export(part: Path) -> bool:
+        target.write_bytes(b"%PDF-1.4 someone else")  # created while the PDF is made
+        return real(part)
+
+    shell.backend.export_pdf = export  # type: ignore[method-assign,attr-defined]
+    asked: list[str] = []
+    answer = [False]
+    shell.confirm_replace = lambda _m, d: asked.append(d) or answer[0]
+    assert shell.export_pdf(target) is False
+    assert asked == [str(target)]
+    assert target.read_bytes() == b"%PDF-1.4 someone else"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".zeile-")] == []
+    answer[0] = True
+    assert shell.export_pdf(target) is True
+    assert target.read_bytes() == b"%PDF-1.7 fake"
+
+
+def test_a_cleanup_error_does_not_hide_the_failed_export(
+    shell: zd.Shell, doc: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell.open(doc)
+    shell.backend.pdf_written = False  # type: ignore[attr-defined]
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("cannot remove")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    assert shell.export_pdf(tmp_path / "x.pdf") is False
+    assert shell.backend.messages[-1][1] == "Could not export the PDF"  # type: ignore[attr-defined]
+
+
 def test_find_never_looks_its_own_elements_up_by_id() -> None:
     """A document can carry any id (raw <h1 id=...> survives the sanitizer), so the bar,
     its field and its label are held by reference, and the API name is an own property."""
@@ -1430,13 +1487,15 @@ def test_the_match_count_is_read_under_the_find_lock(shell: zd.Shell, doc: Path)
     shell.open(doc)
     shell.dispatch("find")
     shell.backend.eval_answers[:] = ["a", [2, 1]]  # type: ignore[attr-defined]
-    shell._find_lock.acquire()
     seen: list[int] = []
     reader = threading.Thread(target=lambda: seen.append(shell.find_count))
-    reader.start()
-    reader.join(0.2)
-    assert reader.is_alive()  # blocked while a search holds the lock
-    shell._find_lock.release()
+    shell._find_lock.acquire()
+    try:
+        reader.start()
+        reader.join(0.2)
+        assert reader.is_alive()  # blocked while a search holds the lock
+    finally:
+        shell._find_lock.release()  # a failed assertion must not leave it held
     reader.join(2)
     assert seen == [0]
 
