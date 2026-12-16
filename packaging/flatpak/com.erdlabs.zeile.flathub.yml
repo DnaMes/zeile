@@ -20,7 +20,7 @@ modules:
     buildsystem: simple
     build-commands:
       - install -d /app/share/zeile
-      # Must match the tagged source tree (v0.5.0 is monolithic zeile.py + helpers).
+      # Must match the tagged source tree; sha256 is set after the tag (verify_packaging_pins.py).
       - install -m 644 zeile.py code_lang.py markdown_ext.py mermaid_render.py /app/share/zeile/
       - cp -r assets /app/share/zeile/assets
       - install -Dm 644 icons/hicolor/512x512/apps/zeile.png /app/share/zeile/icons/hicolor/512x512/apps/zeile.png
@@ -41,7 +41,7 @@ modules:
         done
     sources:
       - type: archive
-        url: https://github.com/DnaMes/zeile/archive/refs/tags/v0.5.0.tar.gz
+        url: https://github.com/DnaMes/zeile/archive/refs/tags/v0.6.0.tar.gz
         sha256: f132c0eb3e8072dcf07c8b99a33fd85cd1e6657bad974469d13c56474bd2faaa
         strip-components: 1
       - type: script

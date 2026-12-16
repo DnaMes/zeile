@@ -71,6 +71,12 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.6.0" date="2026-12-16">
+      <description>
+        <p>First builds for Windows and macOS, with find, outline, PDF export and print, plus a portable AppImage for any x86_64 Linux. Security hardening: links with unknown schemes do nothing, local non-markdown files open only after a confirmation, and Mermaid rendering runs in a private directory.</p>
+        <p xml:lang="de">Erste Versionen für Windows und macOS, mit Suche, Gliederung, PDF-Export und Drucken, dazu ein portables AppImage für jedes x86_64-Linux. Sicherheit: Links mit unbekanntem Schema tun nichts, lokale Dateien, die kein Markdown sind, öffnen erst nach einer Rückfrage, und Mermaid rendert in einem privaten Verzeichnis.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-10-27">
       <description>
         <p>Theme overhaul: dedicated heading color hierarchies for all 20 themes, blockquote readability polish, and three new dark themes: VS Code Dark+, One Dark, and Monokai.</p>

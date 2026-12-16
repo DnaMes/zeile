@@ -7,6 +7,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-16
+
 ### Security
 
 Findings from a security audit; every markdown file is untrusted because zeile is the default
