@@ -390,3 +390,57 @@ def test_timeout_kills_a_detached_grandchild_too(
     while _alive(browser) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _alive(browser), "the detached browser outlived the timeout"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions and symlinks")
+def test_a_symlinked_work_base_is_rejected_before_any_chmod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """chmod follows symlinks: a planted zeile-mmdc link must not change its target."""
+    victim = tmp_path / "victim"
+    victim.mkdir(mode=0o755)
+    victim.chmod(0o755)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(mode=0o700)
+    (run_dir / "zeile-mmdc").symlink_to(victim)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run_dir))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    base = mermaid_render._private_base()
+    assert base == tmp_path / "cache" / "zeile" / "mmdc"
+    assert victim.stat().st_mode & 0o777 == 0o755
+
+
+@posix_shell_only
+def test_mmdc_found_through_a_relative_path_entry_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The render changes directory; a relative PATH entry must not die with that."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _install_fake_mmdc(
+        tmp_path,
+        monkeypatch,
+        _WRITE_SVG + 'printf "<svg><g/></svg>" > "$out"\n',
+    )
+    (tmp_path / "mmdc").rename(bin_dir / "mmdc")
+    monkeypatch.setenv("PATH", f"bin{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)
+    assert os.path.isabs(mermaid_render._mmdc_path() or "")
+    assert render_svg("graph TD; A-->B;", dark=False) == "<svg><g/></svg>"
+
+
+@posix_shell_only
+def test_kill_tree_survives_an_unexpected_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    def denied(*_a: object) -> None:
+        raise PermissionError("not ours")
+
+    proc = subprocess.Popen(["sleep", "5"], start_new_session=True)
+    try:
+        monkeypatch.setattr(os, "killpg", denied)
+        mermaid_render._kill_tree(proc)  # must not raise: it would hide the timeout
+    finally:
+        monkeypatch.undo()
+        proc.kill()
+        proc.wait()

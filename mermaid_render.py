@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 from collections import OrderedDict
@@ -114,11 +115,17 @@ _ENV_PREFIXES = ("LC_", "XDG_", "PUPPETEER_", "FONTCONFIG_")
 
 
 def _mmdc_env() -> dict[str, str]:
-    return {
+    env = {
         k: v
         for k, v in os.environ.items()
         if k in _ENV_NAMES or k.startswith(_ENV_PREFIXES)
     }
+    if "PATH" in env:
+        # mmdc runs in another directory: a relative PATH entry (also the one that
+        # finds node through mmdc's shebang) would otherwise point somewhere else.
+        entries = env["PATH"].split(os.pathsep)
+        env["PATH"] = os.pathsep.join(os.path.abspath(e) for e in entries)
+    return env
 
 
 def _private_base() -> Path | None:
@@ -139,11 +146,13 @@ def _private_base() -> Path | None:
     for base in candidates:
         try:
             base.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = base.lstat()  # not stat(): a symlink is rejected, never followed
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            if hasattr(os, "getuid") and info.st_uid != os.getuid():
+                continue
             base.chmod(0o700)
-            info = base.stat()
         except OSError:
-            continue
-        if hasattr(os, "getuid") and info.st_uid != os.getuid():
             continue
         return base
     return None
@@ -211,7 +220,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         else:  # Windows has no process groups here
             proc.kill()
-    except ProcessLookupError:
+    except OSError:  # already gone (ProcessLookupError) or not ours: never mask the timeout
         pass
 
 
@@ -259,8 +268,15 @@ class MermaidUnavailable(MermaidRenderError):
         super().__init__("missing")
 
 
+def _mmdc_path() -> str | None:
+    """mmdc as an absolute path: the render runs in another directory, where a
+    relative PATH entry would no longer lead to it."""
+    found = shutil.which("mmdc")
+    return os.path.abspath(found) if found else None
+
+
 def available() -> bool:
-    return shutil.which("mmdc") is not None
+    return _mmdc_path() is not None
 
 
 def error_html(kind: str, *, detail: str = "", source: str = "") -> str:
@@ -312,7 +328,8 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
             raise MermaidRenderError(*cached)
         return cached
 
-    if not available():
+    exe = _mmdc_path()
+    if exe is None:
         raise MermaidUnavailable()
 
     try:
@@ -328,7 +345,7 @@ def render_svg(source: str, *, dark: bool, timeout: float = RENDER_TIMEOUT_SEC) 
             try:
                 result = _run_mmdc(
                     [
-                        "mmdc",
+                        exe,
                         "-i",
                         str(in_path),
                         "-o",
