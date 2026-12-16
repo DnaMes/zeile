@@ -80,10 +80,18 @@ Check the download against `SHA256SUMS` on the release page.
   `~/Library/Application Support/zeile/settings.json` on macOS); the installer writes to your own
   user registry hive only, and only if you tick the "Open with" box; there is no network access,
   no administrator or root step and no entitlement beyond a normal app.
-- Not in the Windows/macOS shell yet: find-in-page, the outline popover, PDF export and the intro
-  animation (print goes through the system print dialog). A link to a local file other than a
-  markdown file or an image is never opened, and links open only if they are `http`, `https` or
-  `mailto`. Menu entries show no check mark for the active theme.
+- Same features as the Linux window: **find in page** (Ctrl/Cmd+F opens a bar in the page; Enter or
+  the arrows step through the matches, Ctrl/Cmd+G and Ctrl/Cmd+Shift+G too, Esc or the cross
+  closes it; every match is highlighted and counted), an **Outline** menu with the document's
+  headings (a click scrolls there), **Export PDF…** (Ctrl/Cmd+Shift+E: a save dialog, then the
+  file, with no print dialog in between; Windows paginates, macOS writes one continuous page as
+  tall as the document, and Print offers "Save as PDF" with pages), **Print** (Ctrl/Cmd+P: the
+  system print dialog), and a **question before a local file opens** (a link to a file that is
+  neither markdown nor an image shows its full path and opens it in its own program only after you
+  confirm; Cancel is the default). Find matches text inside one element, so a phrase that spans
+  bold or a link is not found. Not in the Windows/macOS shell: the intro animation. Links open
+  only if they are `http`, `https` or `mailto`, or after that question. Menu entries show no check
+  mark for the active theme.
 
 `packaging/windows/README.md` and `packaging/macos/README.md` describe how the packages are built.
 
@@ -304,7 +312,16 @@ sits behind the operating system's web view:
 - **CI checks the invariant on real machines.** `python zeile_desktop.py --self-test` opens the
   window on the Windows and macOS runners, loads a document with a `<script>` and a remote
   `<img>` against a loopback server that counts requests, and fails unless no script ran and the
-  server saw nothing; the same flag is the smoke step of every package.
+  server saw nothing; the same flag is the smoke step of every package. It also drives find (four
+  matches for a known word, next and previous, close restores the text), the Outline menu (an
+  entry changes `scrollY`), PDF export (a non-empty file that starts with `%PDF` and covers the
+  whole document) and the open-file question (Cancel opens nothing, OK reaches the opener). The
+  real dialog buttons, the print dialog and the keys themselves cannot be clicked in CI.
+- **Find, outline and the question use no document script either.** The find bar is built by a
+  script the shell runs; since the page's own event handlers are off, its buttons and its form
+  navigate to `zeile-find:` addresses that the guard cancels and the shell answers. The query
+  reaches the page as a JSON string literal, never as code, and headings in the Outline are menu
+  text only (unprintable characters replaced).
 
 ## Internationalization
 

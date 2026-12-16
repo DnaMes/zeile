@@ -402,6 +402,17 @@ def render(
     )
 
 
+def safe_display(text: str, limit: int) -> str:
+    """Text for a dialog: unprintable characters (control codes, bidi overrides that
+    could fake a file extension) become U+FFFD, and a long value is shortened in the
+    middle so its end, the file name and extension, always stays visible."""
+    text = "".join(c if c.isprintable() else "\ufffd" for c in text)
+    if len(text) <= limit:
+        return text
+    head = (limit - 1) // 3
+    return text[:head] + "\u2026" + text[len(text) - (limit - 1 - head) :]
+
+
 def flatten_toc(tokens: list[dict], depth: int = 0) -> list[tuple[int, str, str]]:
     """Flatten the `toc` extension's nested heading tree to (depth, id, name)."""
     flat: list[tuple[int, str, str]] = []

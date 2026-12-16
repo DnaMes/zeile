@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
 import sys
 from pathlib import Path
@@ -44,6 +45,14 @@ class FakeBackend:
         self.chosen: Path | None = None
         self.closed = False
         self.scroll: object = 0
+        self.evals: list[str] = []
+        self.eval_answers: list[object] = []  # consumed first, then `scroll`
+        self.outline: list[tuple[str, Any]] = []
+        self.printed = 0
+        self.save_choice: Path | None = None
+        self.pdf_written = True
+        self.pdf_targets: list[Path] = []
+        self.answers: list[tuple[str, str]] = []
 
     def load_html(self, page: str) -> None:
         self.pages.append(page)
@@ -52,7 +61,8 @@ class FakeBackend:
         self.js.append(js)
 
     def eval_js(self, js: str) -> object:
-        return self.scroll
+        self.evals.append(js)
+        return self.eval_answers.pop(0) if self.eval_answers else self.scroll
 
     def set_title(self, title: str) -> None:
         self.titles.append(title)
@@ -71,6 +81,24 @@ class FakeBackend:
 
     def close(self) -> None:
         self.closed = True
+
+    def set_outline(self, entries: Any) -> None:
+        self.outline = list(entries)
+
+    def print_page(self) -> None:
+        self.printed += 1
+
+    def choose_save_file(self, name: str, start_dir: Path | None) -> Path | None:
+        self.save_name = name
+        return self.save_choice
+
+    def export_pdf(self, target: Path) -> bool:
+        self.pdf_targets.append(target)
+        return self.pdf_written
+
+    def confirm(self, message: str, detail: str) -> bool:
+        self.answers.append((message, detail))
+        return False
 
 
 @pytest.fixture
@@ -619,12 +647,13 @@ def test_a_hardened_webview_opens_the_document(
 
 
 def test_native_shortcut_count_matches_the_menu() -> None:
-    assert zd.expected_accelerators(mac=False) == len(
-        [i for i in zd.flat_menu_items() if i.accel]
-    )
+    # F1, F11 and Esc never reach a native menu on one of the two platforms:
+    # macOS reserves the function keys, a WinForms shortcut needs a modifier or an F-key.
     assert (
-        zd.expected_accelerators(mac=True) == zd.expected_accelerators(mac=False) - 2
-    )  # F1, F11
+        zd.expected_accelerators(mac=False)
+        == len([i for i in zd.flat_menu_items() if i.accel]) - 1
+    )
+    assert zd.expected_accelerators(mac=True) == zd.expected_accelerators(mac=False) - 1
 
 
 def test_guard_scrolls_a_mangled_anchor_by_hand() -> None:
@@ -1033,3 +1062,212 @@ def test_the_desktop_image_check_shares_the_network_path_rule() -> None:
     for mixed in ("/\\h\\s.png", "\\/h/s.png", "//h/s.png"):
         assert documents.is_network_path(mixed)
         assert not zd.is_plain_relative_path(mixed)
+
+
+# -- find, outline, PDF, print, the open-file question ------------------------ #
+
+
+def test_outline_lists_the_headings_and_an_entry_scrolls_with_a_quoted_id(
+    shell: zd.Shell, tmp_path: Path
+) -> None:
+    doc = tmp_path / "o.md"
+    doc.write_text("# One\n\n## Two & three\n\n### Deep\n", "utf-8")
+    shell.open(doc)
+    labels = [label for label, _action in shell.backend.outline]  # type: ignore[attr-defined]
+    assert [x.strip() for x in labels] == ["One", "Two & three", "Deep"]
+    assert [len(x) - len(x.lstrip()) for x in labels] == [0, 4, 8]
+    shell.backend.outline[1][1]()  # type: ignore[attr-defined]
+    script = shell.backend.js[-1]  # type: ignore[attr-defined]
+    assert 'document.getElementById("two-three")' in script
+    assert script.count("getElementById(") == 1 and "scrollIntoView" in script
+
+
+def test_outline_label_is_plain_one_line_text(shell: zd.Shell, tmp_path: Path) -> None:
+    doc = tmp_path / "o.md"
+    doc.write_text("# A\u202eB\n", "utf-8")  # a bidi override must not reach a menu
+    shell.open(doc)
+    ((label, _action),) = shell.backend.outline  # type: ignore[attr-defined]
+    assert "\u202e" not in label
+
+
+def test_a_document_without_headings_gives_an_empty_outline(
+    shell: zd.Shell, tmp_path: Path
+) -> None:
+    doc = tmp_path / "o.md"
+    doc.write_text("just text\n", "utf-8")
+    shell.open(doc)
+    assert shell.backend.outline == []  # type: ignore[attr-defined]
+
+
+def test_find_injects_the_bar_with_translated_labels(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    script = shell.backend.js[-1]  # type: ignore[attr-defined]
+    assert shell.find_active and "zeileFind.open(" in script and "zeile-find://" in script
+    assert FIND_LABELS <= {w.strip('"') for w in re.findall(r'"[^"]+"', script)}
+
+
+FIND_LABELS = {"Find", "Previous match", "Next match", "Close"}
+
+
+def test_find_searches_a_new_query_then_steps_through_the_matches(
+    shell: zd.Shell, doc: Path
+) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    backend = shell.backend
+    backend.eval_answers[:] = ["print", [3, 1]]  # type: ignore[attr-defined]
+    shell.find_step()
+    assert 'zeileFind.search("print")' in backend.evals[-1]  # type: ignore[attr-defined]
+    assert shell.find_count == 3
+    assert "3 matches" in backend.js[-1]  # type: ignore[attr-defined]
+    backend.eval_answers[:] = ["print", [3, 2]]  # type: ignore[attr-defined]
+    shell.find_step(1)
+    assert "zeileFind.step(1)" in backend.evals[-1]  # type: ignore[attr-defined]
+    backend.eval_answers[:] = ["print", [3, 1]]  # type: ignore[attr-defined]
+    shell.find_step(-1)
+    assert "zeileFind.step(-1)" in backend.evals[-1]  # type: ignore[attr-defined]
+
+
+def test_find_quotes_the_query_and_reports_no_matches(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    hostile = '"); alert(1); ("'
+    shell.backend.eval_answers[:] = [hostile, [0, 0]]  # type: ignore[attr-defined]
+    shell.find_step()
+    assert f"zeileFind.search({json.dumps(hostile)})" in shell.backend.evals[-1]  # type: ignore[attr-defined]
+    assert shell.find_count == 0 and "No matches" in shell.backend.js[-1]  # type: ignore[attr-defined]
+
+
+def test_find_links_and_escape_drive_the_same_functions(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    shell.backend.eval_answers[:] = ["a", [2, 1]]  # type: ignore[attr-defined]
+    shell.handle_link("zeile-find://go?")
+    assert shell.find_count == 2
+    shell.backend.eval_answers[:] = ["a", [2, 2]]  # type: ignore[attr-defined]
+    shell.handle_link("zeile-find://next")
+    assert "zeileFind.step(1)" in shell.backend.evals[-1]  # type: ignore[attr-defined]
+    shell.backend.eval_answers[:] = ["a", [2, 1]]  # type: ignore[attr-defined]
+    shell.handle_link("zeile-find://prev")
+    assert "zeileFind.step(-1)" in shell.backend.evals[-1]  # type: ignore[attr-defined]
+    shell.handle_link("zeile-find://close")
+    assert not shell.find_active and "zeileFind.close()" in shell.backend.js[-1]  # type: ignore[attr-defined]
+    before = len(shell.backend.js)  # type: ignore[attr-defined]
+    shell.dispatch("find_close")  # nothing open: nothing to do
+    shell.handle_link("zeile-find://next")  # a stale link from an old page does nothing
+    assert len(shell.backend.js) == before  # type: ignore[attr-defined]
+
+
+def test_a_reload_drops_the_find_state(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.dispatch("find")
+    shell.reload()
+    assert not shell.find_active
+
+
+def test_export_pdf_asks_for_a_file_and_adds_the_extension(
+    shell: zd.Shell, doc: Path, tmp_path: Path
+) -> None:
+    shell.open(doc)
+    backend = shell.backend
+    assert shell.export_pdf() is False  # dialog cancelled
+    assert backend.pdf_targets == [] and backend.messages == []  # type: ignore[attr-defined]
+    backend.save_choice = tmp_path / "out"  # type: ignore[attr-defined]
+    assert shell.export_pdf() is True
+    assert backend.save_name == "doc.pdf"  # type: ignore[attr-defined]
+    assert backend.pdf_targets == [tmp_path / "out.pdf"]  # type: ignore[attr-defined]
+    shell.dispatch("export_pdf")
+    assert len(backend.pdf_targets) == 2  # type: ignore[attr-defined]
+
+
+def test_a_failed_pdf_export_says_so(shell: zd.Shell, doc: Path, tmp_path: Path) -> None:
+    shell.open(doc)
+    shell.backend.pdf_written = False  # type: ignore[attr-defined]
+    assert shell.export_pdf(tmp_path / "x.pdf") is False
+    assert shell.backend.messages[-1][1] == "Could not export the PDF"  # type: ignore[attr-defined]
+
+    def boom(target: Path) -> bool:
+        raise OSError("disk full")
+
+    shell.backend.export_pdf = boom  # type: ignore[method-assign,attr-defined]
+    assert shell.export_pdf(tmp_path / "y.pdf") is False
+    assert len(shell.backend.messages) == 2  # type: ignore[attr-defined]
+
+
+def test_print_goes_to_the_native_print_dialog(shell: zd.Shell, doc: Path) -> None:
+    shell.open(doc)
+    shell.dispatch("print")
+    assert shell.backend.printed == 1  # type: ignore[attr-defined]
+
+
+def test_a_local_file_link_asks_first_and_only_a_yes_opens_it(
+    shell: zd.Shell, doc: Path
+) -> None:
+    target = doc.parent / "run me\u202e.txt"
+    target.write_text("x", "utf-8")
+    opened: list[Path] = []
+    asked: list[tuple[str, str]] = []
+    answer = [False]
+    shell.file_opener = opened.append
+    shell.confirm = lambda message, detail: asked.append((message, detail)) or answer[0]
+    shell.open(doc)
+    shell.handle_link(target.as_uri())
+    assert opened == []
+    message, detail = asked[0]
+    assert message == "Open this file with another application?"
+    assert detail == str(target.resolve()).replace("\u202e", "\ufffd")
+    answer[0] = True
+    shell.handle_link(target.as_uri())
+    assert opened == [target.resolve()]
+
+
+def test_the_real_confirm_default_is_the_fake_backends_cancel(
+    shell: zd.Shell, doc: Path
+) -> None:
+    other = doc.parent / "a.txt"
+    other.write_text("x", "utf-8")
+    opened: list[Path] = []
+    shell.file_opener = opened.append
+    shell.open(doc)
+    shell.handle_link(other.as_uri())  # the default confirm is backend.confirm (answers no)
+    assert shell.backend.answers[0][1] == str(other.resolve())  # type: ignore[attr-defined]
+    assert opened == []
+
+
+def test_only_one_open_question_at_a_time(shell: zd.Shell, doc: Path) -> None:
+    other = doc.parent / "a.txt"
+    other.write_text("x", "utf-8")
+    shell.open(doc)
+    inner: list[bool] = []
+
+    def ask(message: str, detail: str) -> bool:
+        inner.append(shell.confirm_open(other))  # a second click while the box is up
+        return False
+
+    shell.confirm = ask
+    assert shell.confirm_open(other) is False
+    assert inner == [False]
+
+
+def test_a_network_path_link_never_reaches_the_question(shell: zd.Shell, doc: Path) -> None:
+    asked: list[tuple[str, str]] = []
+    shell.confirm = lambda m, d: asked.append((m, d)) or True
+    shell.open(doc)
+    shell.handle_link("file:///%5C%5Chost%5Cshare%5Ca.exe")
+    shell.handle_link("file:////host/share/a.exe")
+    assert asked == []
+
+
+def test_the_windows_message_box_makes_cancel_the_default_button() -> None:
+    assert zd.CONFIRM_BOX_FLAGS & zd.MB_OKCANCEL
+    assert zd.CONFIRM_BOX_FLAGS & zd.MB_DEFBUTTON2
+    assert zd.CONFIRM_BOX_FLAGS & zd.MB_ICONWARNING
+    assert zd.CONFIRM_BOX_FLAGS & 0xF00 == zd.MB_DEFBUTTON2  # no other default flag
+
+
+def test_the_new_menu_entries_exist_with_their_shortcuts() -> None:
+    accel = {i.key: i.accel for i in zd.flat_menu_items()}
+    assert accel["find"] == "Mod+F" and accel["export_pdf"] == "Mod+Shift+E"
+    assert accel["find_close"] == "Esc"
+    assert "Outline" in [m.label for m in zd.menu_items()]

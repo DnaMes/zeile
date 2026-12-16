@@ -37,6 +37,7 @@ import os
 import re
 import secrets
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -50,8 +51,8 @@ from typing import Any, Protocol
 from urllib.parse import ParseResult, parse_qs, quote, unquote, urlparse
 from urllib.request import url2pathname
 
-from documents import is_network_path, render
-from i18n import _
+from documents import flatten_toc, is_network_path, render, safe_display
+from i18n import _, _n
 from preferences import (
     BODY_FONT_OPTIONS,
     CODE_FONT_OPTIONS,
@@ -130,9 +131,19 @@ def menu_items() -> tuple[Submenu, ...]:
             (
                 Item("open", _("Open…"), "Mod+O"),
                 Item("reload", _("Reload"), "Mod+R"),
+                Item("export_pdf", _("Export PDF…"), "Mod+Shift+E"),
                 Item("print", _("Print"), "Mod+P"),
                 None,
                 Item("close", _("Close"), "Mod+W"),
+            ),
+        ),
+        Submenu(
+            _("Find"),
+            (
+                Item("find", _("Find…"), "Mod+F"),
+                Item("find_next", _("Find next"), "Mod+G"),
+                Item("find_prev", _("Find previous"), "Mod+Shift+G"),
+                Item("find_close", _("Close find bar"), "Esc"),
             ),
         ),
         Submenu(
@@ -152,6 +163,8 @@ def menu_items() -> tuple[Submenu, ...]:
                 Item("forward", _("Forward"), "Mod+]"),
             ),
         ),
+        # Filled from the document's headings after every render (Shell.set_outline).
+        Submenu(_("Outline"), (Item("outline_none", _("No headings found")),)),
         Submenu(
             _("Appearance"),
             (
@@ -216,13 +229,19 @@ def _is_function_key(key: str) -> bool:
     return re.fullmatch(r"F\d+", key) is not None
 
 
+def _has_native_shortcut(accel: str | None, *, mac: bool) -> bool:
+    """Whether the platform's menu can carry `accel`: macOS reserves most function keys,
+    and a WinForms menu shortcut needs a modifier or an F-key, so a bare Esc is handled
+    by the WebView2 controller instead (harden_windows)."""
+    if not accel:
+        return False
+    key = parse_accel(accel)[1]
+    return not (_is_function_key(key) if mac else key == "ESC")
+
+
 def expected_accelerators(*, mac: bool) -> int:
-    """How many menu items a native shell can give a shortcut (macOS skips F-keys)."""
-    return sum(
-        1
-        for i in flat_menu_items()
-        if i.accel and not (mac and _is_function_key(parse_accel(i.accel)[1]))
-    )
+    """How many menu items a native shell can give a shortcut."""
+    return sum(1 for i in flat_menu_items() if _has_native_shortcut(i.accel, mac=mac))
 
 
 def shortcut_overview(*, mac: bool) -> str:
@@ -460,16 +479,16 @@ def rewrite_relative_links(page: str, document: Path) -> str:
     return _A_HREF_RE.sub(repl, page)
 
 
-def build_page(
+def render_page(
     path: Path,
     settings: dict[str, str],
     *,
     enable_mermaid: bool = False,
     dark: bool = False,
     images: ImageStore | None = None,
-) -> tuple[str, list[str]]:
-    """Render `path` for the webview: (html, plain text of each code block)."""
-    page, _toc, code_texts = render(
+) -> tuple[str, list[str], list[tuple[int, str, str]]]:
+    """Render `path` for the webview: (html, code texts, headings)."""
+    page, toc_tokens, code_texts = render(
         path,
         enable_mermaid=enable_mermaid,
         dark=dark,
@@ -482,7 +501,15 @@ def build_page(
         # The private image origin is allowed next to data:, and nothing else.
         page = page.replace("img-src 'self' data:", f"img-src {ImageStore.ORIGIN} data:", 1)
     page = inline_local_images(page, path, images)
-    return rewrite_relative_links(page, path), code_texts
+    return rewrite_relative_links(page, path), code_texts, flatten_toc(toc_tokens)
+
+
+def build_page(
+    path: Path, settings: dict[str, str], **kwargs: Any
+) -> tuple[str, list[str]]:
+    """Render `path` for the webview: (html, plain text of each code block)."""
+    page, code_texts, _headings = render_page(path, settings, **kwargs)
+    return page, code_texts
 
 
 def build_html(path: Path, settings: dict[str, str], **kwargs: Any) -> str:
@@ -503,6 +530,131 @@ CANARY_HTML = (
     "</body></html>"
 )
 CANARY_PROBE = "(window.__zeileCanary === undefined) && (1 + 1 === 2)"
+
+FIND_SCHEME = "zeile-find"
+
+# Find in page, driven entirely from Python (document script is off, so the page has no
+# event handlers: the bar's links and its <form> navigate to zeile-find:// URLs that the
+# navigation guard cancels and Shell.handle_link turns into find_step()/find_close()).
+# Matches are wrapped in <mark> by walking text nodes, styled through the CSSOM (allowed by
+# the CSP) and removed again on close; nothing is evaluated from document text: the query
+# arrives as a JSON string literal and goes through an escaped RegExp.
+# ponytail: a match must sit inside one text node, so "foo bar" is not found across
+# "foo <b>bar</b>"; the engines' native find (WebView2 CoreWebView2Find, WKWebView
+# find(_:)) would span elements, but WKWebView reports no match count and no
+# highlight-all, and WebView2's needs a recent runtime and draws its own bar.
+FIND_JS = r"""
+if (!window.zeileFind) { window.zeileFind = (function () {
+  var marks = [], cur = -1, BG = '#ffe066', ACTIVE = '#ff9632';
+  function clear() {
+    marks.forEach(function (m) {
+      var p = m.parentNode;
+      if (!p) { return; }
+      while (m.firstChild) { p.insertBefore(m.firstChild, m); }
+      p.removeChild(m);
+      p.normalize();
+    });
+    marks = []; cur = -1;
+  }
+  function go(i) {
+    if (!marks.length) { return [0, 0]; }
+    if (cur >= 0 && marks[cur]) { marks[cur].style.background = BG; }
+    cur = ((i % marks.length) + marks.length) % marks.length;
+    marks[cur].style.background = ACTIVE;
+    marks[cur].scrollIntoView({block: 'center'});
+    return [marks.length, cur + 1];
+  }
+  function search(q) {
+    clear();
+    if (!q) { return [0, 0]; }
+    var re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        var p = n.parentNode;
+        var skip = p.closest && p.closest('#zeile-findbar, script, style, svg');
+        return (n.nodeValue && !skip) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      }
+    });
+    var nodes = [];
+    while (walker.nextNode()) { nodes.push(walker.currentNode); }
+    nodes.forEach(function (n) {
+      var t = n.nodeValue, m, last = 0, frag = null;
+      re.lastIndex = 0;
+      while ((m = re.exec(t)) !== null) {
+        if (!m[0].length) { re.lastIndex++; continue; }
+        frag = frag || document.createDocumentFragment();
+        frag.appendChild(document.createTextNode(t.slice(last, m.index)));
+        var mk = document.createElement('mark');
+        mk.setAttribute('data-zeile-find', '');
+        mk.style.background = BG; mk.style.color = '#000';
+        mk.textContent = m[0];
+        frag.appendChild(mk); marks.push(mk);
+        last = m.index + m[0].length;
+      }
+      if (frag) {
+        frag.appendChild(document.createTextNode(t.slice(last)));
+        n.parentNode.replaceChild(frag, n);
+      }
+    });
+    return go(0);
+  }
+  function link(act, text, title) {
+    var a = document.createElement('a');
+    a.href = 'zeile-find://' + act; a.textContent = text; a.title = title;
+    a.setAttribute('aria-label', title); a.setAttribute('data-act', act);
+    a.style.cssText = 'color:inherit;text-decoration:none;padding:0 4px;cursor:pointer';
+    return a;
+  }
+  function open(labels) {
+    var bar = document.getElementById('zeile-findbar');
+    if (!bar) {
+      bar = document.createElement('form');
+      bar.id = 'zeile-findbar';
+      bar.setAttribute('action', 'zeile-find://go');
+      bar.setAttribute('method', 'get');
+      bar.setAttribute('autocomplete', 'off');
+      bar.style.cssText = 'position:fixed;top:8px;right:16px;z-index:2147483647;'
+        + 'display:flex;gap:8px;align-items:center;padding:6px 10px;background:Canvas;'
+        + 'color:CanvasText;'
+        + 'border:1px solid GrayText;border-radius:6px;font:14px system-ui,sans-serif;'
+        + 'box-shadow:0 2px 8px rgba(0,0,0,.3)';
+      var input = document.createElement('input');
+      input.id = 'zeile-find-input'; input.type = 'text';
+      input.setAttribute('placeholder', labels.placeholder);
+      input.setAttribute('aria-label', labels.placeholder);
+      input.style.cssText = 'width:16em;font:inherit;padding:2px 6px';
+      var status = document.createElement('span');
+      status.id = 'zeile-find-status'; status.style.minWidth = '6em';
+      bar.appendChild(input);
+      bar.appendChild(link('prev', '▲', labels.prev));
+      bar.appendChild(link('next', '▼', labels.next));
+      bar.appendChild(status);
+      bar.appendChild(link('close', '✕', labels.close));
+      document.body.appendChild(bar);
+    }
+    var field = document.getElementById('zeile-find-input');
+    field.focus(); field.select();
+  }
+  return {
+    open: open,
+    value: function () {
+      var f = document.getElementById('zeile-find-input');
+      return f ? f.value : null;
+    },
+    search: search,
+    step: function (d) { return go(cur + d); },
+    status: function (text) {
+      var s = document.getElementById('zeile-find-status');
+      if (s) { s.textContent = text; }
+    },
+    close: function () {
+      clear();
+      var bar = document.getElementById('zeile-findbar');
+      if (bar) { bar.remove(); }
+    }
+  };
+})(); }
+"""
 
 
 def bilingual(text: str) -> str:
@@ -577,6 +729,8 @@ class NavigationGuard:
         self._doc_uri: str | None = None
         self.on_blocked = on_blocked or (lambda _uri: None)
         self.on_anchor: Callable[[str], None] = lambda _fragment: None
+        # WebView2: True when Escape closed the find bar, so the key is consumed.
+        self.on_escape: Callable[[], bool] = lambda: False
         self.seen: list[str] = []  # for the self-test report; capped, truncated
         self.notes: list[str] = []  # engine-level diagnostics for the self-test report
         self.resource_requests = 0  # WebView2: every WebResourceRequested invocation
@@ -626,6 +780,11 @@ class Backend(Protocol):
     def show_message(self, title: str, text: str) -> None: ...
     def toggle_fullscreen(self) -> None: ...
     def close(self) -> None: ...
+    def set_outline(self, entries: Sequence[tuple[str, Callable[[], None]]]) -> None: ...
+    def print_page(self) -> None: ...
+    def choose_save_file(self, name: str, start_dir: Path | None) -> Path | None: ...
+    def export_pdf(self, target: Path) -> bool: ...
+    def confirm(self, message: str, detail: str) -> bool: ...
 
 
 _PRIVACY_BROWSER_ARGUMENTS = (
@@ -659,6 +818,21 @@ def open_external(uri: str) -> bool:
     return bool(webbrowser.open(uri))
 
 
+def open_local_file(path: Path) -> None:
+    """Hand a local file to the system (the user confirmed it): the registered program."""
+    if sys.platform == "win32":
+        os.startfile(path)  # type: ignore[attr-defined]  # noqa: S606
+    elif sys.platform == "darwin":
+        subprocess.run(["/usr/bin/open", str(path)], check=False, timeout=30)
+
+
+# MessageBoxW flags: OK/Cancel, warning icon, Cancel (the second button) is the default
+# one, so an accidental Enter or Space never opens anything.
+MB_OKCANCEL, MB_ICONWARNING, MB_DEFBUTTON2, MB_SETFOREGROUND = 0x1, 0x30, 0x100, 0x10000
+CONFIRM_BOX_FLAGS = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND
+IDOK = 1
+
+
 def system_prefers_dark() -> bool:
     """Only the Auto theme's Mermaid palette depends on this; False when unknown."""
     try:
@@ -671,8 +845,6 @@ def system_prefers_dark() -> bool:
             ) as key:
                 return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
         if sys.platform == "darwin":
-            import subprocess
-
             out = subprocess.run(
                 ["/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle"],
                 capture_output=True,
@@ -697,9 +869,18 @@ class Shell:
         settings_path: Path | None = None,
         opener: Callable[[str], bool] = open_external,
         images: ImageStore | None = None,
+        file_opener: Callable[[Path], None] = open_local_file,
     ) -> None:
         self.backend = backend
         self.images = images
+        self.file_opener = file_opener
+        # The confirmation dialog is a seam: the real one cannot be clicked in CI.
+        self.confirm: Callable[[str, str], bool] = lambda m, d: self.backend.confirm(m, d)
+        self._confirm_lock = threading.Lock()
+        self._headings: list[tuple[int, str, str]] = []
+        self._find_open = False
+        self._find_text = ""
+        self.find_count = 0
         self.settings = settings
         self.enable_mermaid = enable_mermaid
         self.settings_path = settings_path
@@ -752,13 +933,16 @@ class Shell:
         assert self.path is not None
         if self.images is not None:
             self.images.begin_render()  # tokens of the previous page stop working
-        page, self._code_texts = build_page(
+        self._find_open = False  # the render below replaces the page, bar and marks
+        self._find_text = ""
+        page, self._code_texts, self._headings = render_page(
             self.path,
             self.settings,
             enable_mermaid=self.enable_mermaid,
             dark=system_prefers_dark(),
             images=self.images,
         )
+        self.set_outline()
         self.backend.load_html(page)
 
     def on_loaded(self) -> None:
@@ -789,6 +973,118 @@ class Shell:
             + ");if(el){el.scrollIntoView();}})();"
         )
 
+    # -- outline ------------------------------------------------------------ #
+
+    def set_outline(self) -> None:
+        """Rebuild the native Outline menu from the headings; an entry scrolls to it."""
+        entries = [
+            (
+                "    " * min(depth, 5) + safe_display(" ".join(name.split()), 80),
+                functools.partial(self.scroll_to_anchor, heading_id),
+            )
+            for depth, heading_id, name in self._headings
+        ]
+        self.backend.set_outline(entries)
+
+    # -- find --------------------------------------------------------------- #
+
+    @property
+    def find_active(self) -> bool:
+        return self._find_open
+
+    def find_open(self) -> None:
+        if self.locked or self.path is None:
+            return
+        labels = {
+            "placeholder": _("Find"),
+            "prev": _("Previous match"),
+            "next": _("Next match"),
+            "close": _("Close"),
+        }
+        self.backend.run_js(FIND_JS + f"zeileFind.open({json.dumps(labels)});")
+        self._find_open = True
+
+    def find_step(self, delta: int = 1) -> None:
+        """Enter or a bar button: a changed query searches, the same one moves on."""
+        if self.locked or not self._find_open:
+            return
+        text = self.backend.eval_js("zeileFind.value()")
+        if not isinstance(text, str):
+            return
+        if text != self._find_text:
+            self._find_text = text
+            result = self.backend.eval_js(f"zeileFind.search({json.dumps(text)})")
+        else:
+            result = self.backend.eval_js(f"zeileFind.step({int(delta)})")
+        try:
+            self.find_count = int(result[0])
+        except (TypeError, ValueError, IndexError):
+            self.find_count = 0
+        if self.find_count:
+            status = _n("%d match", "%d matches", self.find_count) % self.find_count
+        else:
+            status = _("No matches") if text else ""
+        self.backend.run_js(f"zeileFind.status({json.dumps(status)});")
+
+    def find_close(self) -> None:
+        if self._find_open:
+            self._find_open = False
+            self._find_text = ""
+            self.find_count = 0
+            self.backend.run_js("zeileFind.close();")
+
+    def _handle_find_link(self, uri: str) -> None:
+        action = urlparse(uri).netloc
+        if action in ("go", "next"):
+            self.find_step(1)
+        elif action == "prev":
+            self.find_step(-1)
+        elif action == "close":
+            self.find_close()
+
+    # -- print, PDF, confirmation ------------------------------------------- #
+
+    def export_pdf(self, target: Path | None = None) -> bool:
+        """Save the page as a PDF: the save dialog unless `target` is given (self-test)."""
+        if self.locked or self.path is None:
+            return False
+        if target is None:
+            target = self.backend.choose_save_file(
+                self.path.stem + ".pdf", self.path.parent
+            )
+            if target is None:
+                return False  # cancelled
+        if target.suffix.lower() != ".pdf":
+            target = target.with_name(target.name + ".pdf")
+        try:
+            done = self.backend.export_pdf(target)
+        except Exception as exc:  # noqa: BLE001 - reported to the user below
+            print(f"zeile: PDF export failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            done = False
+        if not done:
+            self.backend.show_message(_("Export PDF"), _("Could not export the PDF"))
+        return done
+
+    def confirm_open(self, target: Path | None) -> bool:
+        """Ask before a clicked link opens a local file in another program.
+
+        A document is untrusted: a link to a script or an office file must never
+        launch silently. The dialog shows the full resolved path (unprintable
+        characters replaced, so no spoofed extension) and Cancel is the default.
+        """
+        if target is None or not self._confirm_lock.acquire(blocking=False):
+            return False  # one question at a time
+        try:
+            if not self.confirm(
+                _("Open this file with another application?"),
+                safe_display(str(target), 300),
+            ):
+                return False
+            self.file_opener(target)
+            return True
+        finally:
+            self._confirm_lock.release()
+
     def handle_link(self, uri: str) -> None:
         """A navigation the guard cancelled: do what view.decide() says, safely.
 
@@ -804,6 +1100,9 @@ class Shell:
 
     def _handle_link(self, uri: str) -> None:
         assert self.path is not None
+        if urlparse(uri).scheme == FIND_SCHEME:
+            self._handle_find_link(uri)
+            return
         inner = unwrap_open_link(uri)
         if inner is not None:
             uri = inner  # a relative link: judged like the file: link it stands for
@@ -821,11 +1120,9 @@ class Shell:
                 print(f"zeile: not opening {uri[:80]!r}", file=sys.stderr)
         elif decision.action is Action.LOAD:
             self._scroll_to_own_fragment(uri)
-        # Everything else does nothing here: LOAD (the document itself, a local
-        # image), IGNORE (unsupported or unsafe scheme) and CONFIRM_OPEN (a local
-        # non-markdown file). The toolkit's confirmation dialog has OK as the
-        # default button and no German text, so unlike the GTK shell this one
-        # refuses instead of asking.
+        elif decision.action is Action.CONFIRM_OPEN:
+            self.confirm_open(decision.target)
+        # IGNORE (unsupported or unsafe scheme) does nothing.
 
     def _scroll_to_own_fragment(self, uri: str) -> None:
         """`[x](README.md#install)` in README.md: scroll, never reload."""
@@ -862,7 +1159,15 @@ class Shell:
         elif name == "reload":
             self.reload()
         elif name == "print":
-            self.backend.run_js("window.print();")
+            self.backend.print_page()
+        elif name == "export_pdf":
+            self.export_pdf()
+        elif name == "find":
+            self.find_open()
+        elif name in ("find_next", "find_prev"):
+            self.find_step(1 if name == "find_next" else -1)
+        elif name == "find_close":
+            self.find_close()
         elif name == "close":
             self.backend.close()
         elif name in ("zoom_in", "zoom_out", "zoom_reset"):
@@ -1077,6 +1382,23 @@ def harden_windows(
 
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
             notes.append("request filter registered")
+
+            def on_accelerator_key(_sender: Any, args: Any) -> None:
+                # Escape closes the find bar. The handler blocks the browser process
+                # until it returns, so it only decides; the work runs on a thread.
+                try:
+                    if int(args.VirtualKey) == 0x1B and int(args.KeyEventKind) == 0:
+                        if guard.on_escape():
+                            args.Handled = True
+                except Exception:  # noqa: BLE001 - a key press must never break the view
+                    pass
+
+            controller = getattr(webview, "CoreWebView2Controller", None)
+            if controller is not None:
+                controller.AcceleratorKeyPressed += on_accelerator_key
+                notes.append("escape key handler registered")
+            else:
+                notes.append("escape key handler unavailable")
             webview.NavigationStarting += on_navigation_starting
             core.FrameNavigationStarting += on_frame_navigation
             core.WebResourceRequested += on_resource_requested
@@ -1086,6 +1408,7 @@ def harden_windows(
                 on_frame_navigation,
                 on_resource_requested,
                 on_navigation_completed,
+                on_accelerator_key,
             )
             outcome["notes"] = notes
             notes.append(f"accelerators={_apply_windows_accelerators(form)}")
@@ -1115,9 +1438,9 @@ def _apply_windows_accelerators(form: Any) -> int:
 
     table: dict[str, int] = {}
     for item in flat_menu_items():
-        if not item.accel:
+        if not _has_native_shortcut(item.accel, mac=False):
             continue
-        mods, key = parse_accel(item.accel)
+        mods, key = parse_accel(item.accel or "")
         name = _WIN_KEYS.get(key, key.upper())
         value = int(getattr(Keys, name))
         if "mod" in mods:
@@ -1252,15 +1575,13 @@ def _apply_mac_accelerators() -> int:
 
     table: dict[str, tuple[str, int]] = {}
     for item in flat_menu_items():
-        if not item.accel:
+        if not _has_native_shortcut(item.accel, mac=True):
             continue
-        mods, key = parse_accel(item.accel)
-        if _is_function_key(key):
-            continue  # macOS reserves most function keys
+        mods, key = parse_accel(item.accel or "")
         mask = AppKit.NSEventModifierFlagCommand if "mod" in mods else 0
         if "shift" in mods:
             mask |= AppKit.NSEventModifierFlagShift
-        table[item.label] = ("+" if key == "=" else key, mask)
+        table[item.label] = ({"=": "+", "ESC": "\x1b"}.get(key, key), mask)
 
     applied = 0
 
@@ -1280,6 +1601,129 @@ def _apply_mac_accelerators() -> int:
     if main_menu is not None:
         walk(main_menu)
     return applied
+
+
+# -- outline, print, PDF and the confirmation dialog ------------------------- #
+
+
+def _on_ui_thread(window: Any, work: Callable[[], Any]) -> Any:
+    """Windows: run `work` on the form's UI thread, return its result or re-raise."""
+    from System import Func, Type  # type: ignore[import-not-found]
+
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = work()
+        except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
+            box["error"] = exc
+
+    window.native.Invoke(Func[Type](run))
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def _windows_outline_menu(window: Any) -> Any:
+    from System.Windows.Forms import MenuStrip  # type: ignore[import-not-found]
+
+    for control in window.native.Controls:
+        if isinstance(control, MenuStrip):
+            for item in control.Items:
+                if str(item.Text) == _("Outline"):
+                    return item
+    raise RuntimeError("the Outline menu is missing")
+
+
+def set_outline_windows(
+    window: Any, entries: Sequence[tuple[str, Callable[[], None]]]
+) -> None:
+    from System.Windows.Forms import ToolStripMenuItem  # type: ignore[import-not-found]
+
+    def apply() -> None:
+        top = _windows_outline_menu(window)
+        top.DropDownItems.Clear()
+        for label, action in entries or [(_("No headings found"), None)]:
+            item = ToolStripMenuItem(label.replace("&", "&&"))  # & would be a mnemonic
+            if action is None:
+                item.Enabled = False
+            else:
+                item.Click += lambda _s, _e, run=action: threading.Thread(
+                    target=run, daemon=True
+                ).start()
+            top.DropDownItems.Add(item)
+
+    _on_ui_thread(window, apply)
+
+
+def set_outline_macos(
+    window: Any, entries: Sequence[tuple[str, Callable[[], None]]]
+) -> None:
+    import AppKit  # type: ignore[import-not-found]
+    from PyObjCTools import AppHelper  # type: ignore[import-not-found]
+    from webview.menu import MenuAction  # type: ignore[import-not-found]
+    from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
+
+    def apply() -> None:
+        try:
+            submenu = AppKit.NSApp.mainMenu().itemWithTitle_(_("Outline")).submenu()
+            submenu.removeAllItems()
+            # pywebview's own item builder: it registers each action with its menu handler.
+            BrowserView.instances[window.uid]._process_menu_items(
+                [MenuAction(label, action) for label, action in entries]
+                or [MenuAction(_("No headings found"), lambda: None)],
+                submenu,
+            )
+        except Exception as exc:  # noqa: BLE001 - a broken menu must not stop the viewer
+            print(f"zeile: outline menu failed: {exc!r}", file=sys.stderr)
+
+    AppHelper.callAfter(apply)
+
+
+def _on_main_thread(work: Callable[[], Any], timeout: float = 30.0) -> Any:
+    """macOS: run `work` on the main (AppKit) thread and wait for its result."""
+    from PyObjCTools import AppHelper  # type: ignore[import-not-found]
+
+    done = threading.Event()
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = work()
+        except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
+            box["error"] = exc
+        finally:
+            done.set()
+
+    AppHelper.callAfter(run)
+    if not done.wait(timeout):
+        raise TimeoutError("the main thread did not answer")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def _mac_confirm_alert(message: str, detail: str) -> Any:
+    """The NSAlert for CONFIRM_OPEN. The first button is the default one: Cancel."""
+    import AppKit  # type: ignore[import-not-found]
+
+    alert = AppKit.NSAlert.alloc().init()
+    alert.setAlertStyle_(AppKit.NSAlertStyleWarning)
+    alert.setMessageText_(message)
+    alert.setInformativeText_(detail)
+    alert.addButtonWithTitle_(_("Cancel"))
+    alert.addButtonWithTitle_(_("Open"))
+    return alert
+
+
+def _mac_print_operation(webview: Any) -> Any:
+    import AppKit  # type: ignore[import-not-found]
+
+    operation = webview.printOperationWithPrintInfo_(AppKit.NSPrintInfo.sharedPrintInfo())
+    operation.view().setFrame_(
+        webview.bounds()
+    )  # WKWebView prints a zero-size view otherwise
+    return operation
 
 
 class PywebviewBackend:
@@ -1362,6 +1806,80 @@ class PywebviewBackend:
             or ""
         )
 
+    # Only the self-test uses these four: they read the native state back.
+    def outline_labels(self) -> list[str]:
+        if sys.platform == "win32":
+            return _on_ui_thread(
+                self.window,
+                lambda: [
+                    str(i.Text) for i in _windows_outline_menu(self.window).DropDownItems
+                ],
+            )
+        import AppKit  # type: ignore[import-not-found]
+
+        return _on_main_thread(
+            lambda: [
+                str(i.title())
+                for i in AppKit.NSApp.mainMenu()
+                .itemWithTitle_(_("Outline"))
+                .submenu()
+                .itemArray()
+            ]
+        )
+
+    def outline_select(self, index: int) -> None:
+        """Activate an Outline entry through the native menu, as a click does."""
+        if sys.platform == "win32":
+            _on_ui_thread(
+                self.window,
+                lambda: (
+                    _windows_outline_menu(self.window).DropDownItems[index].PerformClick()
+                ),
+            )
+            return
+        import AppKit  # type: ignore[import-not-found]
+
+        _on_main_thread(
+            lambda: (
+                AppKit.NSApp.mainMenu()
+                .itemWithTitle_(_("Outline"))
+                .submenu()
+                .performActionForItemAtIndex_(index)
+            )
+        )
+
+    def confirm_dialog_facts(self) -> dict[str, Any]:
+        """What the confirmation dialog would show and which button is the default."""
+        if sys.platform == "win32":
+            return {"default_button_is_cancel": bool(CONFIRM_BOX_FLAGS & MB_DEFBUTTON2)}
+
+        def build() -> dict[str, Any]:
+            buttons = _mac_confirm_alert("m", "d").buttons()
+            return {
+                "buttons": [str(b.title()) for b in buttons],
+                "default_button_is_cancel": str(buttons[0].keyEquivalent()) == "\r"
+                and str(buttons[0].title()) == _("Cancel"),
+            }
+
+        return _on_main_thread(build)
+
+    def print_available(self) -> bool:
+        """The print API exists and (macOS) a print operation can be made; none is run."""
+        if sys.platform == "win32":
+            core = self.window.native.browser.webview.CoreWebView2
+            return _on_ui_thread(
+                self.window,
+                lambda: hasattr(core, "ShowPrintUI") and hasattr(core, "PrintToPdfAsync"),
+            )
+        from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
+
+        return _on_main_thread(
+            lambda: (
+                _mac_print_operation(BrowserView.instances[self.window.uid].webview)
+                is not None
+            )
+        )
+
     def choose_file(self, start_dir: Path | None) -> Path | None:
         import webview
 
@@ -1374,6 +1892,130 @@ class PywebviewBackend:
             ),
         )
         return Path(files[0]) if files else None
+
+    def choose_save_file(self, name: str, start_dir: Path | None) -> Path | None:
+        import webview
+
+        chosen = self.window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            directory=str(start_dir) if start_dir else "",
+            save_filename=name,
+            file_types=(f"{_('PDF files')} (*.pdf)",),
+        )
+        if isinstance(chosen, list | tuple):
+            chosen = chosen[0] if chosen else None
+        return Path(chosen) if chosen else None
+
+    def set_outline(self, entries: Sequence[tuple[str, Callable[[], None]]]) -> None:
+        try:
+            if sys.platform == "win32":
+                set_outline_windows(self.window, entries)
+            elif sys.platform == "darwin":
+                set_outline_macos(self.window, entries)
+        except Exception as exc:  # noqa: BLE001 - the viewer works without the menu
+            print(f"zeile: outline menu failed: {exc!r}", file=sys.stderr)
+
+    def print_page(self) -> None:
+        """The system's print dialog (WebView2 ShowPrintUI, NSPrintOperation)."""
+        try:
+            if sys.platform == "win32":
+                from Microsoft.Web.WebView2.Core import (  # type: ignore[import-not-found]
+                    CoreWebView2PrintDialogKind,
+                )
+
+                core = self.window.native.browser.webview.CoreWebView2
+                _on_ui_thread(
+                    self.window,
+                    lambda: core.ShowPrintUI(CoreWebView2PrintDialogKind.Browser),
+                )
+            elif sys.platform == "darwin":
+                from webview.platforms.cocoa import (  # type: ignore[import-not-found]
+                    BrowserView,
+                )
+
+                def run() -> None:
+                    instance = BrowserView.instances[self.window.uid]
+                    _mac_print_operation(
+                        instance.webview
+                    ).runOperationModalForWindow_delegate_didRunSelector_contextInfo_(  # noqa: E501
+                        instance.window, None, None, None
+                    )
+
+                _on_main_thread(run)
+        except Exception as exc:  # noqa: BLE001
+            print(f"zeile: print failed: {exc!r}", file=sys.stderr)
+
+    def export_pdf(self, target: Path) -> bool:
+        """Write the page to `target` without any print dialog. True when it was written."""
+        if sys.platform == "win32":
+            core = self.window.native.browser.webview.CoreWebView2
+
+            def start() -> Any:
+                settings = core.Environment.CreatePrintSettings()
+                settings.ShouldPrintHeaderAndFooter = False
+                return core.PrintToPdfAsync(str(target), settings)
+
+            task = _on_ui_thread(self.window, start)  # awaited here, off the UI thread
+            return bool(task.Wait(60000) and task.Result and target.is_file())
+        if sys.platform == "darwin":
+            return self._export_pdf_macos(target)
+        return False
+
+    def _export_pdf_macos(self, target: Path) -> bool:
+        # ponytail: WKWebView.createPDF makes one continuous page as tall as the document
+        # (the print dialog's own "Save as PDF" paginates). Upgrade: NSPrintOperation with
+        # NSPrintSaveJob, which needs a delegate class for its async completion.
+        import WebKit  # type: ignore[import-not-found]
+        from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
+
+        size = self.eval_js(
+            "[document.documentElement.scrollWidth,document.documentElement.scrollHeight]"
+        )
+        width, height = (float(v) for v in size) if size else (800.0, 1000.0)
+        box: dict[str, Any] = {}
+        done = threading.Event()
+
+        def finished(data: Any, error: Any) -> None:
+            box["data"] = bytes(data) if data is not None else None
+            box["error"] = error
+            done.set()
+
+        def start() -> None:
+            config = WebKit.WKPDFConfiguration.alloc().init()
+            config.setRect_(((0.0, 0.0), (width, height)))
+            BrowserView.instances[
+                self.window.uid
+            ].webview.createPDFWithConfiguration_completionHandler_(config, finished)
+
+        _on_main_thread(start)
+        if not done.wait(60) or not box.get("data"):
+            return False
+        target.write_bytes(box["data"])
+        return True
+
+    def confirm(self, message: str, detail: str) -> bool:
+        """The native "open this file?" question. Cancel is the default button."""
+        if sys.platform == "win32":
+            import ctypes
+
+            handle = _on_ui_thread(
+                self.window, lambda: int(self.window.native.Handle.ToInt64())
+            )
+            answer = ctypes.windll.user32.MessageBoxW(  # type: ignore[attr-defined]
+                ctypes.c_void_p(handle),
+                f"{message}\n\n{detail}",
+                "zeile",
+                CONFIRM_BOX_FLAGS,
+            )
+            return answer == IDOK
+        if sys.platform == "darwin":
+            import AppKit  # type: ignore[import-not-found]
+
+            answer = _on_main_thread(
+                lambda: _mac_confirm_alert(message, detail).runModal(), 3600
+            )
+            return answer == AppKit.NSAlertSecondButtonReturn
+        return False
 
     def show_message(self, title: str, text: str) -> None:
         self.window.create_confirmation_dialog(title, text)
@@ -1487,6 +2129,7 @@ class SelfTest:
                 )
                 self._document_checks(doc, server, external)
                 self._content_checks(Path(tmp))
+                self._parity_checks(Path(tmp))
                 self._native_layer_check(server)
                 self._navigation_check(server, external)
         except Exception as exc:  # noqa: BLE001 - the report must still be written
@@ -1584,6 +2227,193 @@ class SelfTest:
             f"h1={heading!r} path={d.shell.path} seen={d.guard.seen[-3:]}",
         )
         self._wait_loaded()
+
+    def _wait_for(self, check: Callable[[], bool], timeout: float = 15.0) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if check():
+                return True
+            time.sleep(0.2)
+        return False
+
+    def _parity_checks(self, tmp: Path) -> None:
+        """Find, outline, PDF export and the open-file confirmation, in the real engine.
+
+        What CI cannot do: press a key, click a real dialog button, or print. Those
+        paths are covered up to the seam (the shell function behind the key or button).
+        """
+        d = self.driver
+        (tmp / "notes.txt").write_text("not markdown\n", encoding="utf-8")
+        doc = tmp / "parity.md"
+        filler = "\n\n".join(f"filler line {i}" for i in range(200))
+        doc.write_text(
+            "# Parity heading\n\nA needle in the first paragraph.\n\n"
+            "## Second heading\n\nAnother needle here, and a NEEDLE again.\n\n"
+            f"{filler}\n\n## Last heading\n\nThe last needle. [notes](notes.txt)\n",
+            encoding="utf-8",
+        )
+        d.window.events.loaded.clear()
+        d.shell.open(doc)
+        self.record("parity document loads", self._wait_loaded())
+        self._outline_check()
+        self._find_check()
+        self._pdf_check(tmp)
+        self._confirm_check()
+        self.record(
+            "print API available (the dialog itself cannot be clicked in CI)",
+            d.backend.print_available() is True,
+        )
+
+    def _scroll_y(self) -> float:
+        value = self.driver.backend.eval_js("window.scrollY")
+        return float(value) if isinstance(value, int | float) else -1.0
+
+    def _outline_check(self) -> None:
+        d = self.driver
+        want = ["Parity heading", "Second heading", "Last heading"]
+        labels: list[str] = []
+
+        def has_outline() -> bool:
+            labels[:] = [x.strip() for x in d.backend.outline_labels()]
+            return labels == want
+
+        self.record(
+            "outline menu lists the headings", self._wait_for(has_outline), repr(labels)
+        )
+        indent = [len(x) - len(x.lstrip()) for x in d.backend.outline_labels()]
+        self.record(
+            "outline indents by heading depth", indent[0] == 0 < indent[1], repr(indent)
+        )
+        before = self._scroll_y()
+        d.backend.outline_select(2)
+        moved = self._wait_for(lambda: self._scroll_y() > before + 100)
+        self.record(
+            "selecting an outline entry scrolls to the heading",
+            moved,
+            f"scrollY {before} -> {self._scroll_y()}",
+        )
+
+    def _find_check(self) -> None:
+        d = self.driver
+        js = d.backend.eval_js
+        d.backend.run_js("window.scrollTo(0, 0);")
+        text_before = js("document.body.textContent")
+        d.shell.dispatch("find")
+        self.record(
+            "find bar opens", js("!!document.getElementById('zeile-find-input')") is True
+        )
+        js("(document.getElementById('zeile-find-input').value = 'needle', 1)")
+        # Enter in the field submits the bar's form: a real navigation the guard cancels.
+        js("document.getElementById('zeile-findbar').requestSubmit(), true")
+        found = self._wait_for(lambda: d.shell.find_count == 4)
+        self.record(
+            "find: Enter highlights every match", found, f"count={d.shell.find_count}"
+        )
+        marks = js("document.querySelectorAll('mark[data-zeile-find]').length")
+        self.record("find: four <mark> elements in the page", marks == 4, repr(marks))
+        status = js("document.getElementById('zeile-find-status').textContent")
+        self.record(
+            "find: the bar shows the match count",
+            status == _n("%d match", "%d matches", 4) % 4,
+            repr(status),
+        )
+
+        def active() -> int:
+            result = js("zeileFind.step(0)")
+            return int(result[1]) if isinstance(result, list) else -1
+
+        self.record("find: first match is active", active() == 1, f"index={active()}")
+        click = "document.querySelector('#zeile-findbar a[data-act=%s]').click(), true"
+        js(click % "next")
+        self.record(
+            "find: the next button moves to match 2",
+            self._wait_for(lambda: active() == 2),
+            f"index={active()}",
+        )
+        js(click % "prev")
+        js(click % "prev")  # wraps around to the last match, which is far down the page
+        self.record(
+            "find: previous wraps to the last match and scrolls there",
+            self._wait_for(lambda: active() == 4 and self._scroll_y() > 100),
+            f"index={active()} scrollY={self._scroll_y()}",
+        )
+        self.record(
+            "find: Escape (the guard's key hook) closes the bar",
+            d.guard.on_escape() is True
+            and self._wait_for(
+                lambda: js("!document.getElementById('zeile-findbar')") is True
+            ),
+        )
+        self.record(
+            "find: closing removed every mark and restored the text",
+            js("document.querySelectorAll('mark[data-zeile-find]').length") == 0
+            and js("document.body.textContent") == text_before,
+        )
+        self.record("find: no bar, no Escape to swallow", d.guard.on_escape() is False)
+
+    def _pdf_check(self, tmp: Path) -> None:
+        out = tmp / "export.pdf"
+        ok = self.driver.shell.export_pdf(out)
+        head = out.read_bytes()[:5] if out.is_file() else b""
+        size = out.stat().st_size if out.is_file() else 0
+        self.record(
+            "PDF export wrote a non-empty file starting with %PDF",
+            ok and size > 0 and head == b"%PDF-",
+            f"ok={ok} size={size} head={head!r}",
+        )
+        data = out.read_bytes() if out.is_file() else b""
+        pages = len(re.findall(rb"/Type\s*/Page\b", data))
+        box = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", data)
+        height = float(box.group(2)) if box else 0.0
+        # macOS makes one page as tall as the document, Windows paginates: 200 filler
+        # lines are far more than one page either way.
+        covers = pages > 1 or height > 1500 or (not box and sys.platform == "win32")
+        self.record(
+            "PDF covers the whole document, not only the visible part",
+            covers,
+            f"pages={pages} mediabox_height={height}",
+        )
+
+    def _confirm_check(self) -> None:
+        """A local non-markdown link reaches the confirmation, and only a yes opens it."""
+        d = self.driver
+        target = (d.shell.path.parent / "notes.txt").resolve()  # type: ignore[union-attr]
+        asked: list[tuple[str, str]] = []
+        opened: list[Path] = []
+        answer = {"yes": False}
+        d.shell.confirm = lambda message, detail: (
+            asked.append((message, detail)) or answer["yes"]
+        )
+        d.shell.file_opener = opened.append
+        click = (
+            "Array.from(document.querySelectorAll('a')).find("
+            "function(a){return a.textContent==='notes';}).click(), true"
+        )
+        d.backend.eval_js(click)
+        self.record(
+            "confirm: a local file link asks first", self._wait_for(lambda: len(asked) == 1)
+        )
+        time.sleep(0.5)
+        self.record("confirm: Cancel opens nothing", opened == [], repr(opened))
+        self.record(
+            "confirm: the question names the full resolved path",
+            bool(asked)
+            and asked[0] == (_("Open this file with another application?"), str(target)),
+            repr(asked),
+        )
+        answer["yes"] = True
+        d.backend.eval_js(click)
+        self.record(
+            "confirm: OK hands the file to the opener",
+            self._wait_for(lambda: opened == [target]),
+            repr(opened),
+        )
+        facts = d.backend.confirm_dialog_facts()
+        self.record(
+            "confirm: the native dialog makes Cancel the default button (built, not shown)",
+            facts.get("default_button_is_cancel") is True,
+            repr(facts),
+        )
 
     def _click_checks(self, external: list[str]) -> None:
         """Real clicks in the real engine: the copy button and a heading anchor."""
@@ -1700,7 +2530,16 @@ class SelfTest:
         self.record(
             "guard saw only own loads, the copy link and the blocked URL",
             all(
-                u.startswith(("data:", "about:", "zeile-copy://", "zeile-open://", url))
+                u.startswith(
+                    (
+                        "data:",
+                        "about:",
+                        "zeile-copy://",
+                        "zeile-open://",
+                        "zeile-find://",
+                        url,
+                    )
+                )
                 for u in d.guard.seen
             ),
             repr(d.guard.seen),
@@ -1755,10 +2594,17 @@ class Driver:
         self.guard.on_anchor = lambda fragment: threading.Thread(
             target=self.shell.scroll_to_anchor, args=(fragment,), daemon=True
         ).start()
+        self.guard.on_escape = self._on_escape
         self.window: Any = None
         self._booted = False
         self.size: tuple[int, int] | None = None
         self.hardening_notes: list[str] = []
+
+    def _on_escape(self) -> bool:
+        if not self.shell.find_active:
+            return False
+        threading.Thread(target=self.shell.find_close, daemon=True).start()
+        return True
 
     def attach(self, window: Any) -> None:
         self.window = window

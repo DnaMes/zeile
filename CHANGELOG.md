@@ -35,6 +35,12 @@ handler for `.md` files (#41).
 
 ### Added
 
+- The Windows and macOS builds now match the Linux window (#44): find in page (Ctrl/Cmd+F, next and
+  previous, Esc), an Outline menu from the headings, Export PDF… (Ctrl/Cmd+Shift+E) and Print
+  through the system dialogs, and a confirmation before a link opens a local file in another
+  program. The confirmation shows the full path with unprintable characters replaced and makes
+  Cancel the default button, in English and German. `--self-test` exercises find, outline, PDF
+  export and the confirmation path on both platforms.
 - Windows and macOS builds (#21): `zeile_desktop.py` shows the same rendering in the system web
   view (WebView2, WKWebView). Document script is switched off through the native handle and
   verified with a canary page before any document is shown; if that fails the window shows an error

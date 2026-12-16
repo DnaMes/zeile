@@ -47,6 +47,7 @@ from documents import (  # noqa: E402
     read_asset,
     render,
     render_body,
+    safe_display,
     sanitize_html,
 )
 from i18n import _, _n  # noqa: E402
@@ -292,15 +293,7 @@ def _ensure_gtk_css() -> None:
     _css_initialized = True
 
 
-def _safe_display(text: str, limit: int) -> str:
-    """Text for a dialog: unprintable characters (control codes, bidi overrides that
-    could fake a file extension) become U+FFFD, and a long value is shortened in the
-    middle so its end, the file name and extension, always stays visible."""
-    text = "".join(c if c.isprintable() else "\ufffd" for c in text)
-    if len(text) <= limit:
-        return text
-    head = (limit - 1) // 3
-    return text[:head] + "\u2026" + text[len(text) - (limit - 1 - head) :]
+_safe_display = safe_display
 
 
 class Viewer(Gtk.ApplicationWindow):
