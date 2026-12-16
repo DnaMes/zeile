@@ -292,6 +292,17 @@ def _ensure_gtk_css() -> None:
     _css_initialized = True
 
 
+def _safe_display(text: str, limit: int) -> str:
+    """Text for a dialog: unprintable characters (control codes, bidi overrides that
+    could fake a file extension) become U+FFFD, and a long value is shortened in the
+    middle so its end, the file name and extension, always stays visible."""
+    text = "".join(c if c.isprintable() else "\ufffd" for c in text)
+    if len(text) <= limit:
+        return text
+    head = (limit - 1) // 3
+    return text[:head] + "\u2026" + text[len(text) - (limit - 1 - head) :]
+
+
 class Viewer(Gtk.ApplicationWindow):
     def __init__(
         self,
@@ -801,26 +812,26 @@ class Viewer(Gtk.ApplicationWindow):
             self._show_open_error(uri)
 
     def _show_open_error(self, uri: str) -> None:
-        shown = uri if len(uri) <= 200 else uri[:200] + "\u2026"
         dialog = Gtk.AlertDialog()
         dialog.set_message(_("Could not open the link"))
-        dialog.set_detail(_("No application could open this address:\n%s") % shown)
+        dialog.set_detail(
+            _("No application could open this address:\n%s") % _safe_display(uri, 200)
+        )
         dialog.show(self)
 
     def _confirm_open_file(self, target: Path | None) -> None:
         """Ask before a clicked link opens a local file in another application.
 
         A document is untrusted: a link to a script, a desktop entry or an
-        office file must never launch silently. Cancel is the default answer.
+        office file must never launch silently. The dialog names the full
+        resolved path, so the user can see where the file is and what it is
+        called; Cancel is the default answer.
         """
         if target is None:
             return
-        name = "".join(c if c.isprintable() else "\ufffd" for c in target.name)
-        if len(name) > 120:
-            name = name[:120] + "\u2026"
         dialog = Gtk.AlertDialog()
         dialog.set_message(_("Open this file with another application?"))
-        dialog.set_detail(name)
+        dialog.set_detail(_safe_display(str(target), 300))
         dialog.set_buttons([_("Cancel"), _("Open")])
         dialog.set_cancel_button(0)
         dialog.set_default_button(0)
@@ -881,7 +892,7 @@ class Viewer(Gtk.ApplicationWindow):
         it in place: no history entry, scroll offset kept. A different document
         starts at the top.
         """
-        if path.resolve() == self.path:
+        if path.resolve() == self.path.resolve():
             self.reload()
             return
         if record_history:

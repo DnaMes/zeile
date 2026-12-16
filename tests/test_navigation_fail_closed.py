@@ -196,3 +196,66 @@ def test_only_the_open_button_opens_the_file(
     target = doc.parent / "run.sh"
     zeile.Viewer._on_open_confirmed(fake, dialog, None, target)
     assert launched == ([target.as_uri()] if opened else [])
+
+
+def test_display_text_replaces_unprintables_and_keeps_the_end() -> None:
+    _gi_modules()
+    import zeile
+
+    spoof = "/home/u/\u202egpj.sh\x00\n"
+    shown = zeile._safe_display(spoof, 100)
+    assert "\u202e" not in shown and "\x00" not in shown and "\n" not in shown
+    long_path = "/srv/" + "d" * 500 + "/report.pdf"
+    shown = zeile._safe_display(long_path, 80)
+    assert len(shown) <= 80
+    assert shown.startswith("/srv/") and shown.endswith("/report.pdf")  # extension intact
+    assert zeile._safe_display("/short/a.md", 80) == "/short/a.md"
+
+
+def test_the_confirmation_names_the_full_resolved_path(doc: Path) -> None:
+    _gi_modules()
+    import zeile
+
+    details: list[str] = []
+
+    class Dialog:
+        def set_message(self, _m): ...
+        def set_detail(self, d):
+            details.append(d)
+
+        def set_buttons(self, _b): ...
+        def set_cancel_button(self, _i): ...
+        def set_default_button(self, _i): ...
+        def choose(self, *_a): ...
+
+    gtk = SimpleNamespace(AlertDialog=Dialog)
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(zeile, "Gtk", gtk)
+        target = (doc.parent / "sub dir" / "run.sh").resolve()
+        zeile.Viewer._confirm_open_file(SimpleNamespace(_on_open_confirmed=None), target)
+    finally:
+        mp.undo()
+    assert details == [str(target)]
+
+
+def test_the_open_error_sanitizes_the_address(doc: Path) -> None:
+    _gi_modules()
+    import zeile
+
+    details: list[str] = []
+
+    class Dialog:
+        def set_message(self, _m): ...
+        def set_detail(self, d):
+            details.append(d)
+
+        def show(self, _w): ...
+
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(zeile, "Gtk", SimpleNamespace(AlertDialog=Dialog))
+        zeile.Viewer._show_open_error(SimpleNamespace(), "https://a/\u202e\x07evil")
+    finally:
+        mp.undo()
+    assert "\u202e" not in details[0] and "\x07" not in details[0]
