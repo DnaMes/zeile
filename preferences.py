@@ -301,12 +301,12 @@ def save_settings(settings: dict[str, str], *, path: Path | None = None) -> None
         )
         try:
             try:
-                fh = os.fdopen(fd, "w", encoding="utf-8")
-            except BaseException:
-                os.close(fd)  # fdopen did not take ownership of it
-                raise
-            with fh:
-                fh.write(json.dumps(payload, indent=2))
+                # closefd=False: the stream never owns the descriptor, so a failure
+                # while it is built cannot close it a second time (or after reuse).
+                with os.fdopen(fd, "w", encoding="utf-8", closefd=False) as fh:
+                    fh.write(json.dumps(payload, indent=2))
+            finally:
+                os.close(fd)
             os.replace(tmp_name, settings_path)
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -137,3 +138,27 @@ def test_a_failing_fdopen_does_not_leak_the_descriptor(
         save_settings({"theme": "nord"}, path=path)
     assert count() == before
     assert list(tmp_path.iterdir()) == []  # no temp file left either
+
+
+def test_the_descriptor_is_closed_exactly_once_and_never_owned_by_the_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fdopen, real_close = os.fdopen, os.close
+    opened: list[dict] = []
+    closed: list[int] = []
+
+    def spy_fdopen(fd: int, *args: object, **kwargs: object):
+        opened.append({"fd": fd, **kwargs})
+        return real_fdopen(fd, *args, **kwargs)
+
+    def spy_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(preferences.os, "fdopen", spy_fdopen)
+    monkeypatch.setattr(preferences.os, "close", spy_close)
+    path = tmp_path / "settings.json"
+    save_settings({"theme": "nord"}, path=path)
+    assert path.is_file()
+    assert [o["closefd"] for o in opened] == [False]
+    assert closed == [opened[0]["fd"]]
