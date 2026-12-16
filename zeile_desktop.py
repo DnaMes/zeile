@@ -369,10 +369,16 @@ class NavigationGuard:
         self._doc_uri: str | None = None
         self.on_blocked = on_blocked or (lambda _uri: None)
         self.seen: list[str] = []  # for the self-test report; capped, truncated
+        self.notes: list[str] = []  # engine-level diagnostics for the self-test report
 
     def expect_load(self) -> None:
         with self._lock:
             self._expect = True
+
+    def note(self, text: str) -> None:
+        with self._lock:
+            self.notes.append(text[:200])
+            del self.notes[:-60]
 
     def allow(self, uri: str) -> bool:
         with self._lock:
@@ -722,13 +728,41 @@ def harden_windows(window: Any, guard: NavigationGuard) -> list[str]:
                     allowed = False
                 if not allowed:
                     args.Cancel = True
+                guard.note(f"NavigationStarting allowed={allowed} cancel={args.Cancel}")
 
             def on_frame_navigation(_sender: Any, args: Any) -> None:
                 args.Cancel = True  # the allowlist has no iframe
 
+            def on_resource_requested(_sender: Any, args: Any) -> None:
+                # Second layer under the guard and the CSP: the engine itself answers
+                # every request that is not one of our own data: pages, so nothing
+                # (image, fetch, navigation, redirect) ever reaches the network stack.
+                try:
+                    uri = str(args.Request.Uri)
+                    if uri.lower().startswith(("data:", "about:")):
+                        return
+                    args.Response = core.Environment.CreateWebResourceResponse(
+                        None, 403, "Blocked by zeile", ""
+                    )
+                    guard.note(f"blocked request {uri[:80]}")
+                except Exception as exc:  # noqa: BLE001
+                    guard.note(f"request filter failed: {exc!r}")
+
+            def on_navigation_completed(_sender: Any, args: Any) -> None:
+                guard.note(
+                    f"NavigationCompleted ok={args.IsSuccess} status={args.WebErrorStatus}"
+                )
+
             webview.NavigationStarting += on_navigation_starting
             core.FrameNavigationStarting += on_frame_navigation
-            outcome["keep"] = (on_navigation_starting, on_frame_navigation)
+            core.WebResourceRequested += on_resource_requested
+            core.NavigationCompleted += on_navigation_completed
+            outcome["keep"] = (
+                on_navigation_starting,
+                on_frame_navigation,
+                on_resource_requested,
+                on_navigation_completed,
+            )
             outcome["notes"] = notes
             _apply_windows_accelerators(form)
         except Exception as exc:  # noqa: BLE001 - re-raised on the calling thread
@@ -908,8 +942,14 @@ class PywebviewBackend:
             print(f"zeile: script failed: {exc}", file=sys.stderr)
 
     def eval_js(self, js: str) -> Any:
+        """Evaluate an expression and return its JSON-decoded value (None on failure).
+
+        window.run_js, not window.evaluate_js: the latter wraps the code in eval(),
+        which WKWebView refuses on a page whose CSP is `default-src 'none'`.
+        """
         try:
-            return self.window.evaluate_js(js)
+            raw = self.window.run_js(f"JSON.stringify(({js}))")
+            return json.loads(raw) if isinstance(raw, str) else None
         except Exception as exc:  # noqa: BLE001
             print(f"zeile: script failed: {exc}", file=sys.stderr)
             return None
@@ -1070,17 +1110,16 @@ class SelfTest:
         d.shell.open(doc)
         self.record("document loads", self._wait_loaded())
         probe = d.backend.eval_js(
-            "JSON.stringify([(document.querySelector('h1')||{}).textContent,"
+            "[(document.querySelector('h1')||{}).textContent,"
             "(document.querySelector('pre code')||{}).textContent,"
             "!!document.querySelector('table'),"
             "(function(){var i=document.querySelector('img[alt=\"local image\"]');"
             "return !!i && i.src.indexOf('data:image/png')==0 && i.naturalWidth>0;})(),"
             "window.__pwned===undefined,"
-            "document.documentElement.style.zoom])"
+            "document.documentElement.style.zoom]"
         )
         try:
-            values = json.loads(probe) if isinstance(probe, str) else probe
-            h1, code, table, local_img, no_script, _zoom = values
+            h1, code, table, local_img, no_script, _zoom = probe
         except (TypeError, ValueError):
             self.record("probe the rendered DOM", False, f"unexpected result {probe!r}")
             return
@@ -1151,6 +1190,7 @@ class SelfTest:
             "version": __version__,
             "python": sys.version.split()[0],
             "guard_seen": self.driver.guard.seen,
+            "engine_notes": self.driver.guard.notes,
             "results": self.results,
         }
         try:
@@ -1160,6 +1200,7 @@ class SelfTest:
             info["pywebview"] = getattr(webview, "__version__", "")
         except Exception:  # noqa: BLE001
             pass
+        print(f"SELFTEST engine notes: {info['engine_notes']}", flush=True)
         if self.report_path is not None:
             self.report_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
 
