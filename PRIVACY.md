@@ -90,7 +90,7 @@ plainly after the list.
   fetched by the web view: on Windows the page names `https://zeile.invalid/img/<token>` and
   zeile's own request handler answers it from the file on disk (the name cannot be resolved and
   nothing is sent; every other request gets a 403), on macOS the image is embedded in the page.
-  A relative link to another `.md` file becomes a `file:` address that zeile itself opens.
+  A relative link to another `.md` file becomes an internal link that zeile itself opens; it never reaches the web view's own file access.
 - **WebView2 on Windows:** the web view runs InPrivate with a temporary profile folder that is
   deleted when the window closes; autofill and password saving are off; the SmartScreen
   reputation lookup (`IsReputationCheckingRequired`) is switched off where the installed runtime

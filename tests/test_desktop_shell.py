@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -924,8 +925,14 @@ def test_relative_links_become_absolute_file_uris(tmp_path: Path) -> None:
         '<a href="C:/x.md">h</a><a href="?q=1">i</a>'
     )
     out = zd.rewrite_relative_links(page, doc)
-    assert f'<a href="{(tmp_path / "other.md").as_uri()}">a</a>' in out
-    assert f'href="{(tmp_path / "sub" / "x y.md").as_uri().replace(" ", "%20")}#h"' in out
+    targets = [
+        zd.unwrap_open_link(h)
+        for h in re.findall(r'href="(zeile-open://[^"]+)"', out.replace("&amp;", "&"))
+    ]
+    assert targets == [
+        (tmp_path / "other.md").as_uri(),
+        (tmp_path / "sub" / "x y.md").as_uri() + "#h",
+    ]
     for kept in (
         'href="#top"',
         'href="https://example.org/"',
@@ -938,18 +945,35 @@ def test_relative_links_become_absolute_file_uris(tmp_path: Path) -> None:
         assert kept in out, kept
 
 
+def test_only_a_well_formed_open_link_unwraps() -> None:
+    good = zd.open_link("file:///tmp/a%20b.md#h")
+    assert zd.unwrap_open_link(good) == "file:///tmp/a%20b.md#h"
+    for bad in (
+        "zeile-open://other?u=file%3A%2F%2F%2Fa.md",
+        "zeile-open://link?u=http%3A%2F%2Fx",
+        "zeile-open://link?u=file%3A%2F%2F%2Fa&u=file%3A%2F%2F%2Fb",
+        "zeile-open://link",
+        "zeile-copy://0",
+        "file:///a.md",
+        "zeile-open://[",
+    ):
+        assert zd.unwrap_open_link(bad) is None, bad
+
+
 def test_a_rewritten_relative_link_opens_the_other_document(
     shell: zd.Shell, doc: Path
 ) -> None:
-    import re
-
     other = doc.parent / "other.md"
     other.write_text("# Other\n", "utf-8")
     shell.open(doc)
     page = zd.rewrite_relative_links('<a href="other.md">x</a>', doc)
-    uri = re.search(r'href="([^"]+)"', page).group(1)
+    uri = re.search(r'href="([^"]+)"', page).group(1).replace("&amp;", "&")
     shell.handle_link(uri)
     assert shell.path == other.resolve()
+    # an open link that wraps anything but a file: URI is dropped, not handed on
+    shell.handle_link("zeile-open://link?u=https%3A%2F%2Fexample.org%2F")
+    shell.handle_link("zeile-open://nope")
+    assert shell.opened == [] and shell.path == other.resolve()
 
 
 def test_a_link_to_a_heading_of_the_open_document_scrolls(

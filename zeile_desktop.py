@@ -47,7 +47,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol
-from urllib.parse import ParseResult, unquote, urlparse
+from urllib.parse import ParseResult, parse_qs, quote, unquote, urlparse
 from urllib.request import url2pathname
 
 from documents import is_network_path, render
@@ -366,6 +366,29 @@ class ImageStore:
             return None
 
 
+OPEN_SCHEME = "zeile-open"
+
+
+def open_link(file_uri: str) -> str:
+    """The href a relative link gets. Engines refuse a link from a page without a file
+    origin to a file: address before the navigation guard sees it, so it travels as
+    our own scheme (like zeile-copy) and is unwrapped in Shell.handle_link."""
+    return f"{OPEN_SCHEME}://link?u={quote(file_uri, safe='')}"
+
+
+def unwrap_open_link(uri: str) -> str | None:
+    """The file: URI inside an `open_link`, or None if `uri` is not one."""
+    try:
+        parsed = urlparse(uri)
+        if parsed.scheme != OPEN_SCHEME or parsed.netloc != "link":
+            return None
+        values = parse_qs(parsed.query).get("u", [])
+    except ValueError:
+        return None
+    inner = values[0] if len(values) == 1 else ""
+    return inner if inner.startswith("file:///") else None
+
+
 _IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")', re.IGNORECASE)
 _A_HREF_RE = re.compile(r'(<a\b[^>]*?\bhref=")([^"]*)(")', re.IGNORECASE)
 
@@ -408,10 +431,10 @@ def inline_local_images(page: str, document: Path, images: ImageStore | None = N
 
 
 def rewrite_relative_links(page: str, document: Path) -> str:
-    """Turn `other.md` and `sub/x.md#h` into absolute file: URIs of the target.
+    """Turn `other.md` and `sub/x.md#h` into `open_link`s of the absolute file: URI.
 
     The page has an about:blank base, so a relative href could never name a
-    document. The absolute URI is what the navigation guard hands to
+    document. The wrapped absolute URI is what Shell.handle_link hands to
     view.decide(..., user_navigation=True) against the open document. Fragments,
     http(s) and mailto links, and anything not strictly below the document stay.
     """
@@ -432,7 +455,7 @@ def rewrite_relative_links(page: str, document: Path) -> str:
             uri += "?" + parsed.query
         if parsed.fragment:
             uri += "#" + parsed.fragment
-        return f"{match.group(1)}{html.escape(uri, quote=True)}{match.group(3)}"
+        return f"{match.group(1)}{html.escape(open_link(uri), quote=True)}{match.group(3)}"
 
     return _A_HREF_RE.sub(repl, page)
 
@@ -781,6 +804,11 @@ class Shell:
 
     def _handle_link(self, uri: str) -> None:
         assert self.path is not None
+        inner = unwrap_open_link(uri)
+        if inner is not None:
+            uri = inner  # a relative link: judged like the file: link it stands for
+        elif urlparse(uri).scheme == OPEN_SCHEME:
+            return  # malformed zeile-open: nothing to open
         decision = decide(uri, self.path, user_navigation=True)
         if decision.action is Action.COPY:
             self.copy_code_block(decision.copy_index)
@@ -1478,13 +1506,11 @@ class SelfTest:
             "[(document.querySelector('h1')||{}).textContent,"
             "(document.querySelector('pre code')||{}).textContent,"
             "!!document.querySelector('table'),"
-            "(function(){var i=document.querySelector('img[alt=\"local image\"]');"
-            "return !!i && i.src.indexOf('data:image/png')==0 && i.naturalWidth>0;})(),"
             "window.__pwned===undefined,"
             "document.documentElement.style.zoom]"
         )
         try:
-            h1, code, table, local_img, no_script, _zoom = probe
+            h1, code, table, no_script, _zoom = probe
         except (TypeError, ValueError):
             self.record("probe the rendered DOM", False, f"unexpected result {probe!r}")
             return
@@ -1493,7 +1519,13 @@ class SelfTest:
         )
         self.record("code block rendered", "smoke payload" in str(code), repr(code))
         self.record("table rendered", bool(table))
-        self.record("local image inlined and decoded", bool(local_img))
+        local_img = self._poll_js(
+            "(function(){var i=document.querySelector('img[alt=\"local image\"]');"
+            "return !!i && i.complete && i.naturalWidth > 0;})()",
+            lambda v: v is True,
+            timeout=10,
+        )
+        self.record("local image shown and decoded", local_img is True, repr(local_img))
         self.record("document <script> and onerror did not run", bool(no_script))
         time.sleep(1.5)  # a beacon, if any, has been sent by now
         self.record("remote <img> sent no request", not server.hits, f"hits={server.hits}")
@@ -1549,7 +1581,7 @@ class SelfTest:
         self.record(
             "a relative link opened the other document",
             "Next document" in str(heading) and d.shell.path == (tmp / "next.md").resolve(),
-            f"h1={heading!r} path={d.shell.path}",
+            f"h1={heading!r} path={d.shell.path} seen={d.guard.seen[-3:]}",
         )
         self._wait_loaded()
 
@@ -1668,7 +1700,7 @@ class SelfTest:
         self.record(
             "guard saw only own loads, the copy link and the blocked URL",
             all(
-                u.startswith(("data:", "about:", "zeile-copy://", url))
+                u.startswith(("data:", "about:", "zeile-copy://", "zeile-open://", url))
                 for u in d.guard.seen
             ),
             repr(d.guard.seen),
