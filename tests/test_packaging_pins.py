@@ -55,3 +55,21 @@ def test_scripts_are_executable(path: Path) -> None:
 
 def test_verify_script_help() -> None:
     subprocess.run(["python3", str(VERIFY), "--help"], check=True, capture_output=True)
+
+
+def _install_line(manifest: Path) -> str:
+    return next(
+        line.strip()
+        for line in manifest.read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith("- install -m 644 zeile.py")
+    )
+
+
+def test_flathub_installs_the_same_modules_as_the_local_manifest() -> None:
+    flatpak = REPO / "packaging" / "flatpak"
+    local = _install_line(flatpak / "com.erdlabs.zeile.yml")
+    assert _install_line(flatpak / "com.erdlabs.zeile.flathub.yml") == local
+    # Every shipped GTK-shell module must be installed (the desktop shell is not Linux).
+    shipped = set(local.split()[4:-1])
+    modules = {p.name for p in REPO.glob("*.py")} - {"zeile_desktop.py"}
+    assert shipped == modules
