@@ -46,8 +46,10 @@ def test_draft_false_appears_only_as_last_step_of_attach_packages() -> None:
 
 def test_needs_chain_keeps_strict_dependencies() -> None:
     workflow = _load_workflow()
-    assert set(workflow["jobs"]["attach-packages"]["needs"]) == {"packages", "desktop"}
+    needs = set(workflow["jobs"]["attach-packages"]["needs"])
+    assert needs == {"packages", "desktop", "appimage"}
     assert workflow["jobs"]["desktop"]["needs"] == "validate-and-package"
+    assert workflow["jobs"]["appimage"]["needs"] == "validate-and-package"
     assert workflow["jobs"]["packages"]["needs"] == "validate-and-package"
 
 
@@ -169,3 +171,34 @@ def test_desktop_packages_ride_the_release_with_checksums() -> None:
     for job in build["jobs"].values():
         steps = " ".join(str(step.get("run", "")) for step in job["steps"])
         assert "--self-test" in steps, "every package job smoke-tests the built binary"
+
+
+def test_appimage_rides_the_release_with_checksums() -> None:
+    release = _load_workflow()
+    assert release["jobs"]["appimage"]["uses"] == "./.github/workflows/build-appimage.yml"
+    attach = release["jobs"]["attach-packages"]["steps"]
+    sums = next(s for s in attach if "sha256sum" in str(s.get("run", "")))
+    assert "sha256sum *.deb *.rpm" in sums["run"] and "*.AppImage" in sums["run"]
+    assert "AppImage" in sums["run"].split("sha256sum")[0], "a re-run must drop old lines"
+    upload = next(s for s in attach if "gh release upload" in str(s.get("run", "")))
+    assert "pkgs/*.AppImage" in upload["run"]
+
+
+def test_appimage_is_built_in_debian_and_started_elsewhere_with_the_sandbox_on() -> None:
+    with open(WORKFLOWS / "build-appimage.yml", encoding="utf-8") as fh:
+        build = yaml.safe_load(fh)
+    triggers = build.get(True) or build["on"]  # PyYAML reads the key `on` as True
+    assert {"push", "pull_request", "workflow_call"} <= set(triggers)
+    assert build["jobs"]["build"]["container"] == "debian:13"
+    assert build["jobs"]["smoke"]["needs"] == "build"
+    images = set(build["jobs"]["smoke"]["strategy"]["matrix"]["image"])
+    assert {"fedora:43", "ubuntu:24.04"} <= images, "the smoke must leave the build distro"
+    # The sandbox is the point: no script of the AppImage may switch it off. The smoke test
+    # only `unset`s the variable, and it fails unless a bwrap process was seen.
+    root = WORKFLOWS.parent.parent / "packaging" / "appimage"
+    for script in sorted(root.glob("*.sh")):
+        for line in script.read_text(encoding="utf-8").splitlines():
+            code = line.split("#", 1)[0]
+            if "WEBKIT_DISABLE_SANDBOX" in code:
+                assert code.strip().startswith("unset "), f"{script.name}: {line}"
+    assert "sandbox-seen" in (root / "smoke-appimage.sh").read_text(encoding="utf-8")

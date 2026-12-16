@@ -97,7 +97,7 @@ Check the download against `SHA256SUMS` on the release page.
 
 ### Packages
 
-Each release also carries a `.deb` (Debian 13) and a `.rpm` (Fedora) built in CI. System
+Each release also carries a `.deb` (Debian 13), a `.rpm` (Fedora) and an AppImage built in CI. System
 packages install under `/usr` and never claim the markdown default handler; opt in with
 `xdg-mime default zeile.desktop text/markdown text/x-markdown`.
 
@@ -106,11 +106,22 @@ packages install under `/usr` and never claim the markdown default handler; opt 
 | Arch | `packaging/PKGBUILD` (`makepkg -si`) |
 | Debian 13 | `sudo apt install ./zeile_VERSION_all.deb` (build it yourself with `packaging/debian/build-deb.sh`). Ubuntu 24.04 has no `python3-nh3` package, so install `nh3` with pip first and use `./install.sh` instead of the `.deb`. |
 | Fedora | `sudo dnf install ./zeile-VERSION-1.fc43.noarch.rpm` (build it with `packaging/rpm/build-rpm.sh`) |
+| Any x86_64 Linux | `chmod +x zeile-VERSION-x86_64.AppImage && ./zeile-VERSION-x86_64.AppImage README.md` (build it with `packaging/appimage/build-appimage.sh` in a Debian 13 container). |
 | Flatpak | `flatpak-builder --user --install --force-clean build-dir packaging/flatpak/com.erdlabs.zeile.yml`. Flathub is not published yet. |
 
 The Flatpak has read-only access to your home directory (so a document can show the images
 next to it) and no network access. `--enable-mermaid` is not available in the Flatpak: the
 `mmdc` helper lives outside the sandbox.
+
+The AppImage bundles glibc, Python, GTK4, WebKitGTK and the Python dependencies (about 100 MB), so
+it needs none of them on the host; it needs FUSE 2 or 3 to start, or run it with
+`--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`) where there is no FUSE. WebKit's
+sandbox stays on and needs unprivileged user namespaces (the default on most distributions; on
+Ubuntu 24.04 the AppArmor restriction can block them). The wrapper that lets WebKit start its helpers
+inside the AppImage drops the seccomp filter WebKit adds; the namespace and mount isolation stays.
+It is tested headless, with the sandbox on, on Fedora 43 and Ubuntu 24.04 containers that have no
+GTK or WebKit. The libraries come from Debian 13 (their sources and licences are Debian's;
+`share/doc/zeile/` inside the AppImage lists the package versions).
 
 `scripts/package-check.sh deb|rpm|arch` builds a package in a clean container, installs it and
 starts the viewer headless; the Flatpak is built and started with the command above.

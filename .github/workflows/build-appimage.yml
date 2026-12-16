@@ -1,0 +1,99 @@
+name: Build AppImage
+
+# One portable x86_64 AppImage, built in a Debian 13 container (packaging/appimage/build-appimage.sh)
+# and then started, headless under cage, in clean containers of two other distributions that have
+# no GTK and no WebKit (packaging/appimage/smoke-appimage.sh). The WebKit sandbox stays on in the
+# smoke test: the containers get the security options bubblewrap needs, nothing is disabled.
+# release.yml calls this workflow on a v*.*.* tag and attaches the artefact.
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**"]
+    paths:
+      - "*.py"
+      - "assets/**"
+      - "locale/**"
+      - "icons/**"
+      - "pyproject.toml"
+      - "packaging/stage.sh"
+      - "packaging/smoke_render.py"
+      - "packaging/appimage/**"
+      - ".github/workflows/build-appimage.yml"
+  pull_request:
+    paths:
+      - "*.py"
+      - "assets/**"
+      - "locale/**"
+      - "icons/**"
+      - "pyproject.toml"
+      - "packaging/stage.sh"
+      - "packaging/smoke_render.py"
+      - "packaging/appimage/**"
+      - ".github/workflows/build-appimage.yml"
+  workflow_call:
+    inputs:
+      retention-days:
+        description: "How long the package artefact is kept"
+        type: number
+        default: 14
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the AppImage (Debian 13)
+    runs-on: ubuntu-latest  # public repo: GitHub-hosted only (#38)
+    container: debian:13
+    timeout-minutes: 30
+    steps:
+      - name: Install checkout tools
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates git
+
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: packaging/appimage/build-appimage.sh
+
+      - name: Package artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-appimage
+          path: dist/zeile-*-x86_64.AppImage
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days || 14 }}
+
+  smoke:
+    name: Start it on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-latest  # public repo: GitHub-hosted only (#38)
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:43", "ubuntu:24.04"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-appimage
+          path: dist
+
+      # Ubuntu 24.04 runners block unprivileged user namespaces for unconfined programs;
+      # WebKit's bubblewrap sandbox needs them, and the sandbox is what is being tested.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Run it in a clean container
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          chmod +x dist/zeile-*-x86_64.AppImage
+          appimage="$(echo dist/zeile-*-x86_64.AppImage)"
+          docker run --rm \
+            --security-opt seccomp=unconfined \
+            --security-opt apparmor=unconfined \
+            --security-opt systempaths=unconfined \
+            -v "$PWD:/src:ro" "$IMAGE" \
+            "/src/packaging/appimage/smoke-appimage.sh" "/src/$appimage"

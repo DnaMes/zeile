@@ -158,9 +158,9 @@ Run: `pytest tests/test_core_isolation.py -v` — Expected: FAIL, `FileNotFoundE
 - Create: `packaging/appimage/build-appimage.sh`
 - Modify: `packaging/stage.sh` (reuse it), README (distribution table), `.github/workflows/release.yml`
 
-- [ ] **Step 1: AppImage** — stage with the existing `packaging/stage.sh`, wrap with `appimagetool` in a Debian 13 container, verify it starts under `cage` in the same container (`packaging/smoke.sh` already does this for the installed tree).
+- [x] **Step 1: AppImage** (#47) — `packaging/appimage/build-appimage.sh` stages with `packaging/stage.sh` in a Debian 13 container and bundles glibc, Python, GTK4, WebKitGTK 6.0 and the Python dependencies with quick-sharun (MIT, pinned by commit and sha256; appimage-builder and linuxdeploy do not relocate the WebKit helpers and bubblewrap). `packaging/appimage/smoke-appimage.sh` starts it under `cage` on Fedora 43 and Ubuntu 24.04 containers without GTK or WebKit, WebKit sandbox on (`.github/workflows/build-appimage.yml`, attached to the release by `release.yml`).
 - [ ] **Step 2: Publish Flatpak** — the manifest exists (`packaging/flatpak/`); Flathub needs the owner's account, so this stays a documented manual step.
-- [ ] **Step 3: State the coverage in the README** — Arch/AUR, Debian/Ubuntu, Fedora/RHEL/openSUSE (rpm), Flatpak, AppImage, source tarball.
+- [x] **Step 3: State the coverage in the README** — Arch/AUR, Debian/Ubuntu, Fedora/RHEL/openSUSE (rpm), Flatpak, AppImage, source tarball.
 - [ ] **Step 4: Commit** — `feat: ship an AppImage for distributions without a package`.
 
 ---
