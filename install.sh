@@ -20,6 +20,19 @@ readonly MAN_DE="$HOME/.local/share/man/de/man1/zeile.1"
 readonly BASH_COMPLETION="$HOME/.local/share/bash-completion/completions/zeile"
 readonly FISH_COMPLETION="$HOME/.config/fish/completions/zeile.fish"
 
+# A value for the Exec= key of a .desktop file: always double-quoted, with ", `, $ and
+# \ escaped, and % doubled (Desktop Entry spec, "The Exec key"). A literal backslash
+# needs four, because the string-value escape rule is applied before the quoting rule.
+desktop_exec_quote() {
+    local value="$1"
+    value="${value//\\/\\\\\\\\}"
+    value="${value//\"/\\\"}"
+    value="${value//\`/\\\`}"
+    value="${value//\$/\\\$}"
+    value="${value//%/%%}"
+    printf '"%s"' "$value"
+}
+
 # File extension inside one hicolor dir: scalable holds the SVG, the fixed
 # size dirs hold the PNG rendered at exactly that size.
 icon_ext() {
@@ -117,6 +130,11 @@ check_dependency "python-pymdown-extensions" \
 check_dependency "python-pygments" "python-pygments" "python3-pygments" "python3-pygments" \
     /usr/bin/python3 -c "import pygments; pygments.highlight"
 
+if [[ "$LAUNCHER" == *$'\n'* ]]; then
+    printf 'refusing to install: HOME contains a newline\n' >&2
+    exit 1
+fi
+
 mkdir -p "$BIN_DIR" "$APP_DIR"
 
 # Compile translations (po/*.po -> locale/<lang>/LC_MESSAGES/zeile.mo), if
@@ -136,15 +154,19 @@ fi
 # Checks its own target exists first -- a moved or deleted repo directory
 # otherwise fails as a bare "No such file or directory" from python3 itself,
 # which does not say which file it means.
-cat > "$LAUNCHER" <<EOF
-#!/bin/bash
-SRC="$SRC_DIR/zeile.py"
-if [[ ! -f "\$SRC" ]]; then
-    printf 'zeile: %s no longer exists (did the repo move? re-run install.sh)\n' "\$SRC" >&2
+# The source path is written with printf %q, so a space, quote, $ or backtick in it
+# is data in the launcher, never code.
+{
+    printf '#!/bin/bash\n'
+    printf 'SRC=%q\n' "$SRC_DIR/zeile.py"
+    cat <<'EOF'
+if [[ ! -f "$SRC" ]]; then
+    printf 'zeile: %s no longer exists (did the repo move? re-run install.sh)\n' "$SRC" >&2
     exit 1
 fi
-exec /usr/bin/python3 "\$SRC" "\$@"
+exec /usr/bin/python3 "$SRC" "$@"
 EOF
+} > "$LAUNCHER"
 chmod +x "$LAUNCHER"
 
 # Freedesktop icon set. The Icon=zeile entry written below resolves against
@@ -168,7 +190,7 @@ GenericName=Markdown Viewer
 GenericName[de]=Markdown-Betrachter
 Comment=View markdown files
 Comment[de]=Markdown-Dateien anzeigen
-Exec=$LAUNCHER %f
+Exec=$(desktop_exec_quote "$LAUNCHER") %f
 Icon=zeile
 Terminal=false
 Categories=Utility;TextEditor;Viewer;

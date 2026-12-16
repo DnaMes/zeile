@@ -227,3 +227,63 @@ def test_bash_completion_is_literal_and_covers_dirs_and_both_extensions(
         "a[1].markdown",
         "adir",
     ]
+
+
+def _parse_desktop_exec(value: str) -> list[str]:
+    """Split an Exec= value the way the Desktop Entry spec says a launcher must."""
+    value = value.replace("\\\\", "\\")  # string-value escape, applied first
+    args: list[str] = []
+    current, quoted, started, i = "", False, False, 0
+    while i < len(value):
+        char = value[i]
+        if quoted and char == "\\" and i + 1 < len(value):
+            current += value[i + 1]
+            i += 2
+            continue
+        if char == '"':
+            quoted, started = not quoted, True
+        elif char == " " and not quoted:
+            if started or current:
+                args.append(current)
+            current, started = "", False
+        else:
+            current += char
+            started = True
+        i += 1
+    if started or current:
+        args.append(current)
+    return [a.replace("%%", "%") if a != "%f" else a for a in args]
+
+
+def test_install_handles_paths_with_spaces_and_shell_metacharacters(
+    tmp_path: Path,
+) -> None:
+    """The Exec= line is quoted per the Desktop Entry spec and the launcher embeds
+    the source path as data, so neither a space nor a quote, $, backtick, backslash
+    or % in a path changes what runs (#41)."""
+    odd = 'we ird "dir" $HOME `id` \\ %f'
+    src = tmp_path / odd / "src"
+    shutil.copytree(
+        REPO,
+        src,
+        ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", "tests"),
+    )
+    home = tmp_path / odd / "home"
+    home.mkdir(parents=True)
+    env = {**os.environ, "HOME": str(home), "PYTHONUSERBASE": site.getuserbase()}
+    subprocess.run(["bash", str(src / "install.sh")], check=True, cwd=src, env=env)
+
+    launcher = home / ".local" / "bin" / "zeile"
+    desktop = home / ".local" / "share" / "applications" / "zeile.desktop"
+    exec_line = next(
+        ln
+        for ln in desktop.read_text(encoding="utf-8").splitlines()
+        if ln.startswith("Exec=")
+    )
+    assert _parse_desktop_exec(exec_line.removeprefix("Exec=")) == [str(launcher), "%f"]
+
+    result = subprocess.run(
+        [str(launcher), "--help"], capture_output=True, text=True, env=env, cwd=tmp_path
+    )
+    assert result.returncode == 0, result.stderr
+    assert "usage" in result.stdout.lower()
