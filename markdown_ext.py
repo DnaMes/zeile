@@ -39,9 +39,17 @@ from code_lang import guess_code_language
 # document. `indent` of a mermaid fence is kept so its closing line must match it.
 _MERMAID_OPEN_RE = re.compile(r"(?P<indent>[ \t]*)```mermaid[ \t]*")
 _MERMAID_CLOSE_RE = re.compile(r"(?P<indent>[ \t]*)```[ \t]*")
-# python-markdown's fenced_code: the fence at column 0, closed by the identical
-# string at column 0 followed by spaces only.
-_OTHER_OPEN_RE = re.compile(r"(?P<fence>~{3,}|`{3,})")
+# python-markdown's fenced_code, mirrored exactly (FencedBlockPreprocessor.FENCED_BLOCK_RE):
+# the fence at column 0, then spaces, then either {attrs} or an optional language and
+# hl_lines, and nothing else on the line; closed by the identical string at column 0
+# followed by spaces only. A line that merely starts with backticks (inline code such
+# as ```x``` text) is no fence there, so it must not hide a mermaid block here.
+_OTHER_OPEN_RE = re.compile(
+    r"(?P<fence>~{3,}|`{3,})[ ]*"
+    r"(?:\{[^\n]*\}|"
+    r"(?:[\w#.+-]+[ ]*)?"
+    r"(?:hl_lines=(?P<quot>\"|')(?:.*?)(?P=quot)[ ]*)?)"
+)
 _OTHER_CLOSE_RE = re.compile(r"(?P<fence>~{3,}|`{3,})[ ]*")
 
 
@@ -116,7 +124,7 @@ class MermaidPreprocessor(Preprocessor):
                     )
                     i = end + 1
                     continue
-            elif m := _OTHER_OPEN_RE.match(line):
+            elif m := _OTHER_OPEN_RE.fullmatch(line):
                 end = _next_after(closers_by_fence.get(m.group("fence")), i)
                 if end is not None:
                     out.extend(lines[i : end + 1])

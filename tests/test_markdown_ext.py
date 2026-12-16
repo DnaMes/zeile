@@ -311,8 +311,18 @@ def test_unclosed_mermaid_fence_is_left_alone():
         "".join(" " * i + "```mermaid\n" for i in range(3000)),
         "````\n```mermaid\n" * 4000,
         "```python\n" * 8000,
+        "```" + " " * 50000 + "`\n",
+        "```" + " " * 50000 + "hl_lines='" + "a" * 50000 + "\n",
     ],
-    ids=["unclosed", "unclosed-with-bodies", "distinct-indents", "nested", "other-fences"],
+    ids=[
+        "unclosed",
+        "unclosed-with-bodies",
+        "distinct-indents",
+        "nested",
+        "other-fences",
+        "long-space-run",
+        "long-hl-lines",
+    ],
 )
 def test_fence_scan_is_linear(doc: str) -> None:
     """The preprocessor alone: python-markdown's own fenced_code stays quadratic on
@@ -321,3 +331,30 @@ def test_fence_scan_is_linear(doc: str) -> None:
     start = time.perf_counter()
     pre.run(doc.split("\n"))
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    "first_line",
+    [
+        "```inline``` text at column 0",
+        "```not a fence: has `ticks` in the info",
+        "~~~ info with spaces here",
+        "```{unclosed attrs",
+    ],
+)
+def test_a_line_python_markdown_does_not_treat_as_a_fence_does_not_hide_a_diagram(
+    first_line: str,
+):
+    """Only openers fenced_code itself accepts may make the scanner skip lines."""
+    doc = f"{first_line}\n\n```mermaid\ngraph TD; A-->B;\n```\n"
+    assert "mermaid-disabled" in render(doc)
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ["```", "```python", "``` python", "```.py", "```{.py}", "~~~~", "```py hl_lines='1'"],
+)
+def test_openers_python_markdown_accepts_still_hide_the_mermaid_example(opener: str):
+    fence = opener.split(" ")[0][:3] if opener[0] == "`" else "~~~~"
+    doc = f"{opener}\n```mermaid\ngraph TD; A-->B;\n```\n{fence}\n"
+    assert "mermaid-disabled" not in render(doc)
