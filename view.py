@@ -95,7 +95,11 @@ def _decide(uri: str, document: Path, user_navigation: bool) -> Decision:
             if user_navigation and target == document.resolve():
                 # urlparse() reports an empty query ("doc.md?#top") as none at all.
                 has_query = "?" in uri.split("#", 1)[0]
-                if has_query or not parsed.fragment:
+                # Scrolling in place needs the very URI the page was loaded under: a
+                # symlink to the document is another URI to WebKit, which would load
+                # the raw source there.
+                same_uri = Path(text) == document
+                if has_query or not parsed.fragment or not same_uri:
                     return Decision(Action.NAVIGATE, target=target)
             return Decision(Action.LOAD)
         return Decision(Action.CONFIRM_OPEN, target=target)

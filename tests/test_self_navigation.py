@@ -10,6 +10,7 @@ may be a LOAD of the document itself; a fragment link scrolls in place.
 
 from __future__ import annotations
 
+import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +40,19 @@ def test_a_user_navigation_to_the_document_rerenders(doc: Path, suffix: str) -> 
 @pytest.mark.parametrize("fragment", ["#top", "#section-2", "#a%20b"])
 def test_fragment_links_keep_scrolling_in_place(doc: Path, fragment: str) -> None:
     assert decide(doc.as_uri() + fragment, doc, user_navigation=True).action is Action.LOAD
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need a privilege on Windows")
+def test_a_fragment_link_through_a_symlink_rerenders(doc: Path) -> None:
+    """WebKit sees the symlink's URI as another page than the one it rendered, so a
+    "scroll in place" there would load the raw source."""
+    link = doc.parent / "alias.md"
+    link.symlink_to(doc)
+    decision = decide(link.as_uri() + "#top", doc.resolve(), user_navigation=True)
+    assert (decision.action, decision.target) == (Action.NAVIGATE, doc.resolve())
+    assert decide(doc.as_uri() + "#top", doc.resolve(), user_navigation=True).action is (
+        Action.LOAD
+    )
 
 
 def test_user_navigation_does_not_change_other_targets(doc: Path) -> None:
@@ -79,17 +93,24 @@ class _Decision:
 
 
 @pytest.mark.parametrize(
-    "nick, expected",
-    [("OTHER", False), ("LINK_CLICKED", True), ("RELOAD", True), ("BACK_FORWARD", True)],
+    "nick, loading_html, expected",
+    [
+        ("OTHER", True, False),  # the shell's own load_html()
+        ("OTHER", False, True),  # the page's own <meta http-equiv=refresh>
+        ("LINK_CLICKED", True, True),
+        ("LINK_CLICKED", False, True),
+        ("RELOAD", False, True),
+        ("BACK_FORWARD", False, True),
+    ],
 )
 def test_backend_tells_the_shell_who_started_the_navigation(
-    nick: str, expected: bool
+    nick: str, loading_html: bool, expected: bool
 ) -> None:
     WebKit = _gi()
     from webkitgtk_view import WebKitGtkView
 
     seen: list[bool] = []
-    fake = SimpleNamespace(user_navigation=None)
+    fake = SimpleNamespace(user_navigation=None, _loading_html=loading_html)
 
     def on_navigation(_uri: str):
         seen.append(fake.user_navigation)
@@ -102,6 +123,33 @@ def test_backend_tells_the_shell_who_started_the_navigation(
     )
     assert seen == [expected]
     assert fake.user_navigation is False  # not left set for the next caller
+    assert fake._loading_html is (loading_html and nick != "OTHER")  # OTHER consumes it
+
+
+def test_a_refresh_after_the_shells_load_is_a_user_navigation() -> None:
+    WebKit = _gi()
+    from webkitgtk_view import WebKitGtkView
+
+    seen: list[bool] = []
+    fake = SimpleNamespace(user_navigation=None, _loading_html=False)
+
+    def on_navigation(_uri: str):
+        seen.append(fake.user_navigation)
+        return SimpleNamespace(action=Action.LOAD)
+
+    fake.on_navigation = on_navigation
+    fake.widget = SimpleNamespace(load_html=lambda *_a: None)
+    WebKitGtkView.load_html(fake, "<p>", "file:///x")
+    assert fake._loading_html is True
+    other = WebKit.NavigationType.OTHER
+    for _ in range(2):  # the shell's own load, then a meta refresh to the same URI
+        WebKitGtkView._on_decide_policy(
+            fake,
+            None,
+            _Decision("file:///x", other),
+            WebKit.PolicyDecisionType.NAVIGATION_ACTION,
+        )
+    assert seen == [False, True]
 
 
 def test_user_navigation_is_reset_even_when_the_shell_raises() -> None:

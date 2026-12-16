@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -93,11 +94,40 @@ def run() -> None:
                 "+'|'+(document.documentElement.dataset.marker||'')"
             )
 
+            def fields(v: str) -> tuple[str, int, str]:
+                head, y, marker = (v.split("|") + ["", ""])[:3]
+                return head, int(y or 0) if y.lstrip("-").isdigit() else -1, marker
+
+            def poll(
+                ready: Callable[[str, int, str], bool],
+                nxt: Callable[[str], None],
+                timeout_s: float = 8.0,
+            ) -> None:
+                """Sample the page until `ready` holds, then hand over the last sample.
+
+                Bounded, so a slow runner only waits longer while a broken navigation
+                still ends in a failed check instead of a hang."""
+                deadline = time.monotonic() + timeout_s
+
+                def tick() -> None:
+                    def got(v: str) -> None:
+                        if ready(*fields(v)) or time.monotonic() >= deadline:
+                            nxt(v)
+                        else:
+                            after(100, tick)
+
+                    js(state, got)
+
+                tick()
+
             def step_self() -> None:
                 wv.evaluate_javascript(
                     "window.scrollTo(0, 900)", -1, None, None, None, None, None
                 )
-                after(400, lambda: click('a[href="doc.md"]', after_self))
+                poll(
+                    lambda _h, y, _m: y >= 895,
+                    lambda _v: click('a[href="doc.md"]', after_self),
+                )
 
             def click(selector: str, nxt: Callable[[], None]) -> None:
                 # The marker lives in the DOM: a re-render replaces the document and
@@ -108,60 +138,51 @@ def run() -> None:
                     f"document.querySelector('{selector}').click()"
                 )
                 wv.evaluate_javascript(script, -1, None, None, None, None, None)
-                after(1500, nxt)
+                nxt()
+
+            def rerendered(head: str, y: int, marker: str) -> bool:
+                return head == "Top" and marker == "" and abs(y - 900) < 5
 
             def after_self() -> None:
                 def got(v: str) -> None:
-                    head, y, marker = (v.split("|") + ["", ""])[:3]
-                    check(
-                        "self-link-rerenders-and-keeps-scroll",
-                        head == "Top" and marker == "" and abs(int(y or 0) - 900) < 5,
-                        v,
-                    )
+                    check("self-link-rerenders-and-keeps-scroll", rerendered(*fields(v)), v)
                     click('a[href="doc.md?x=1"]', after_query)
 
-                js(state, got)
+                poll(rerendered, got)
 
             def after_query() -> None:
                 def got(v: str) -> None:
-                    head, y, marker = (v.split("|") + ["", ""])[:3]
-                    check(
-                        "query-link-rerenders-and-keeps-scroll",
-                        head == "Top" and marker == "" and abs(int(y or 0) - 900) < 5,
-                        v,
-                    )
+                    check("query-link-rerenders-keeps-scroll", rerendered(*fields(v)), v)
                     wv.evaluate_javascript(
                         "window.scrollTo(0, 0)", -1, None, None, None, None, None
                     )
-                    after(300, lambda: click('a[href="#end"]', after_frag))
+                    poll(
+                        lambda _h, y, _m: y == 0,
+                        lambda _v: click('a[href="#end"]', after_frag),
+                    )
 
-                js(state, got)
+                poll(rerendered, got)
+
+            def scrolled(head: str, y: int, marker: str) -> bool:
+                return head == "Top" and marker == "1" and y > 100
 
             def after_frag() -> None:
                 def got(v: str) -> None:
-                    head, y, marker = (v.split("|") + ["", ""])[:3]
-                    check(
-                        "fragment-link-scrolls-in-place",
-                        head == "Top" and marker == "1" and int(y or 0) > 100,
-                        v,
-                    )
+                    check("fragment-link-scrolls-in-place", scrolled(*fields(v)), v)
                     click('a[href="other.md"]', after_other)
 
-                js(state, got)
+                poll(scrolled, got)
 
             def after_other() -> None:
                 def got(v: str) -> None:
-                    head, y, marker = (v.split("|") + ["", ""])[:3]
-                    check(
-                        "other-document-starts-at-top",
-                        head == "Other" and int(y or 0) == 0,
-                        v,
-                    )
+                    head, y, _marker = fields(v)
+                    check("other-document-starts-at-top", head == "Other" and y == 0, v)
                     a.quit()
 
-                js(state, got)
+                poll(lambda head, _y, _m: head == "Other", got)
 
-            after(2500, step_self)
+            # the first page is up once its heading is there
+            poll(lambda head, _y, _m: head == "Top", lambda _v: step_self(), timeout_s=20.0)
 
         app.connect("activate", on_activate)
         app.run([])
