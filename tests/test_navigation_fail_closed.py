@@ -102,7 +102,12 @@ def test_shell_survives_an_opener_failure(
 
     monkeypatch.setattr(Gio.AppInfo, "launch_default_for_uri", refuse)
     shown: list[str] = []
-    fake = _fake_shell(zeile, path=doc, _show_open_error=lambda uri: shown.append(uri))
+    fake = _fake_shell(
+        zeile,
+        path=doc,
+        view=SimpleNamespace(user_navigation=False),
+        _show_open_error=lambda uri: shown.append(uri),
+    )
     uri = "https://example.com/"
     decision = zeile.Viewer._on_navigation(fake, uri)
     assert decision.action is not Action.LOAD
@@ -113,6 +118,7 @@ def _shell_fake(zeile, doc: Path, confirmed: list[Path]):
     return _fake_shell(
         zeile,
         path=doc,
+        view=SimpleNamespace(user_navigation=False),
         _show_open_error=lambda uri: None,
         _confirm_open_file=lambda target: confirmed.append(target),
     )

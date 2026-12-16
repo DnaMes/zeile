@@ -49,7 +49,7 @@ _OPENER_SCHEMES = frozenset({"http", "https", "mailto"})
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
-def decide(uri: str, document: Path) -> Decision:
+def decide(uri: str, document: Path, *, user_navigation: bool = False) -> Decision:
     """Decide what a navigation request to `uri` does while `document` is open.
 
     Only file:// URIs under the document's directory ever load in the view; a
@@ -60,14 +60,20 @@ def decide(uri: str, document: Path) -> Decision:
     a URI that cannot be parsed or resolved (a NUL byte, a malformed host) is
     IGNORE, never an exception, because a backend whose handler raises may fall
     back to loading the URI.
+
+    `user_navigation` is False for the shell's own load_html() and True for
+    anything the page or the user started (a clicked link, reload, back). The
+    document is loaded with load_html(html, base_uri), so such a navigation to the
+    document's own URI would load the raw source: unless it only adds a fragment
+    (which scrolls in place), it is NAVIGATE, and the shell re-renders.
     """
     try:
-        return _decide(uri, document)
+        return _decide(uri, document, user_navigation)
     except (ValueError, OSError, RuntimeError):
         return Decision(Action.IGNORE)
 
 
-def _decide(uri: str, document: Path) -> Decision:
+def _decide(uri: str, document: Path, user_navigation: bool) -> Decision:
     if not isinstance(uri, str) or _CONTROL_CHARS_RE.search(uri):
         return Decision(Action.IGNORE)
     parsed = urlparse(uri)
@@ -81,6 +87,9 @@ def _decide(uri: str, document: Path) -> Decision:
         if action == "navigate":
             return Decision(Action.NAVIGATE, target=target)
         if action == "load":
+            if user_navigation and target == document.resolve():
+                if parsed.query or not parsed.fragment:
+                    return Decision(Action.NAVIGATE, target=target)
             return Decision(Action.LOAD)
         return Decision(Action.CONFIRM_OPEN, target=target)
     if scheme in _OPENER_SCHEMES and (scheme == "mailto" or parsed.hostname):
@@ -96,6 +105,9 @@ class DocumentView(Protocol):
 
     # Set by the shell. `on_navigation` returns the decision the backend enforces.
     on_navigation: Callable[[str], Decision]
+    # Set by the backend while on_navigation runs: False for the shell's own
+    # load_html(), True for a link click, reload or history navigation.
+    user_navigation: bool
     on_load_finished: Callable[[], None]
     on_hover_link: Callable[[str | None], None]
     on_find_result: Callable[[int], None]  # match count, 0 = none

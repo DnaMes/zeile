@@ -39,6 +39,7 @@ class WebKitGtkView:
 
         # Defaults are inert (and deny every navigation) until the shell sets them.
         self.on_navigation: Callable[[str], Decision] = lambda _u: Decision(Action.EXTERNAL)
+        self.user_navigation = False  # see view.DocumentView
         self.on_load_finished: Callable[[], None] = lambda: None
         self.on_hover_link: Callable[[str | None], None] = lambda _uri: None
         self.on_find_result: Callable[[int], None] = lambda _count: None
@@ -119,7 +120,13 @@ class WebKitGtkView:
         # Fail closed: when a handler raises, WebKit applies its default and
         # allows the navigation, so every error path must end in ignore().
         try:
-            uri = decision.get_navigation_action().get_request().get_uri()
+            action = decision.get_navigation_action()
+            uri = action.get_request().get_uri()
+            # load_html() (the shell's own load) is OTHER; a link click, reload
+            # or history step is not.
+            self.user_navigation = (
+                action.get_navigation_type() != WebKit.NavigationType.OTHER
+            )
             allowed = self.on_navigation(uri).action is Action.LOAD
         except Exception:
             allowed = False

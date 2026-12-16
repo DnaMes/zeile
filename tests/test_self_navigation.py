@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 André Semek (erdlabs)
+"""Navigation to the open document, and scroll position across documents (#41, 4 and 10).
+
+The view loads the page with load_html(html, base_uri), so a navigation WebKit
+starts itself to the document's own URI (a link to the file, a query variant, a
+reload) would load the raw markdown source. Only the shell's own load_html call
+may be a LOAD of the document itself; a fragment link scrolls in place.
+"""
+
+from __future__ import annotations
+
+import types
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from view import Action, decide
+
+
+@pytest.fixture
+def doc(tmp_path: Path) -> Path:
+    path = tmp_path / "a b.md"
+    path.write_text("# x\n")
+    return path
+
+
+def test_the_shells_own_load_of_the_document_stays_a_load(doc: Path) -> None:
+    assert decide(doc.as_uri(), doc).action is Action.LOAD
+
+
+@pytest.mark.parametrize("suffix", ["", "?x=1", "?x=1#top", "?"])
+def test_a_user_navigation_to_the_document_rerenders(doc: Path, suffix: str) -> None:
+    decision = decide(doc.as_uri() + suffix, doc, user_navigation=True)
+    assert (decision.action, decision.target) == (Action.NAVIGATE, doc.resolve())
+
+
+@pytest.mark.parametrize("fragment", ["#top", "#section-2", "#a%20b"])
+def test_fragment_links_keep_scrolling_in_place(doc: Path, fragment: str) -> None:
+    assert decide(doc.as_uri() + fragment, doc, user_navigation=True).action is Action.LOAD
+
+
+def test_user_navigation_does_not_change_other_targets(doc: Path) -> None:
+    image = (doc.parent / "pic.png").as_uri()
+    other = doc.parent / "b.md"
+    assert decide(image, doc, user_navigation=True).action is Action.LOAD
+    assert decide(other.as_uri(), doc, user_navigation=True).action is Action.NAVIGATE
+
+
+def _gi():
+    gi = pytest.importorskip("gi")
+    try:
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import WebKit
+    except (ValueError, ImportError):
+        pytest.skip("GTK4/WebKitGTK 6.0 bindings not available")
+    return WebKit
+
+
+class _Decision:
+    def __init__(self, uri: str, nav_type) -> None:
+        self.calls: list[str] = []
+        self._uri = uri
+        self._type = nav_type
+
+    def get_navigation_action(self):
+        request = SimpleNamespace(get_uri=lambda: self._uri)
+        return SimpleNamespace(
+            get_request=lambda: request, get_navigation_type=lambda: self._type
+        )
+
+    def use(self) -> None:
+        self.calls.append("use")
+
+    def ignore(self) -> None:
+        self.calls.append("ignore")
+
+
+@pytest.mark.parametrize(
+    "nick, expected",
+    [("OTHER", False), ("LINK_CLICKED", True), ("RELOAD", True), ("BACK_FORWARD", True)],
+)
+def test_backend_tells_the_shell_who_started_the_navigation(
+    nick: str, expected: bool
+) -> None:
+    WebKit = _gi()
+    from webkitgtk_view import WebKitGtkView
+
+    seen: list[bool] = []
+    fake = SimpleNamespace(user_navigation=None)
+
+    def on_navigation(_uri: str):
+        seen.append(fake.user_navigation)
+        return SimpleNamespace(action=Action.LOAD)
+
+    fake.on_navigation = on_navigation
+    decision = _Decision("file:///x", getattr(WebKit.NavigationType, nick))
+    WebKitGtkView._on_decide_policy(
+        fake, None, decision, WebKit.PolicyDecisionType.NAVIGATION_ACTION
+    )
+    assert seen == [expected]
+
+
+def _shell(zeile, doc: Path, **attrs):
+    fake = SimpleNamespace(
+        path=doc,
+        display_name=doc.name,
+        _back_stack=[],
+        _forward_stack=[],
+        _title_label=SimpleNamespace(set_label=lambda _t: None),
+        set_title=lambda _t: None,
+        _update_nav_sensitivity=lambda: None,
+        _watch=lambda: None,
+        **attrs,
+    )
+    fake.navigate_to = types.MethodType(zeile.Viewer.navigate_to, fake)
+    return fake
+
+
+def test_navigating_to_another_document_starts_at_the_top(tmp_path: Path) -> None:
+    _gi()
+    import zeile
+
+    a, b = tmp_path / "a.md", tmp_path / "b.md"
+    a.write_text("# a\n")
+    b.write_text("# b\n")
+    calls: list[dict] = []
+    fake = _shell(zeile, a, reload=lambda **kw: calls.append(kw))
+    fake.navigate_to(b)
+    assert calls == [{"keep_scroll": False}]
+    assert fake._back_stack == [a]
+
+
+def test_navigating_to_the_open_document_reloads_in_place(doc: Path) -> None:
+    _gi()
+    import zeile
+
+    calls: list[dict] = []
+    fake = _shell(zeile, doc.resolve(), reload=lambda **kw: calls.append(kw))
+    fake.navigate_to(doc)
+    assert calls == [{}]  # default: keep the scroll offset
+    assert fake._back_stack == []  # no history entry for the same file
+
+
+@pytest.mark.parametrize("keep, expected", [(True, 480), (False, 0)])
+def test_reload_restores_the_offset_only_when_asked(
+    doc: Path, monkeypatch: pytest.MonkeyPatch, keep: bool, expected: int
+) -> None:
+    _gi()
+    import zeile
+
+    settings = SimpleNamespace(get_property=lambda _n: False)
+    monkeypatch.setattr(
+        zeile,
+        "Gtk",
+        SimpleNamespace(Settings=SimpleNamespace(get_default=lambda: settings)),
+    )
+    monkeypatch.setattr(zeile, "render", lambda *_a, **_k: ("<html></html>", [], []))
+    loaded: list[str] = []
+    fake = SimpleNamespace(
+        path=doc,
+        enable_mermaid=False,
+        dark=False,
+        theme_id="auto",
+        body_font_id="system",
+        code_font_id="system",
+        reading_width="standard",
+        _scroll_to_restore=-1,
+        _pending_restore_scroll=False,
+        view=SimpleNamespace(
+            get_scroll_y=lambda cb: cb(480),
+            load_html=lambda html, _base: loaded.append(html),
+        ),
+        _sync_theme_with_gtk=lambda: None,
+        toc_popover=SimpleNamespace(get_visible=lambda: False),
+    )
+    zeile.Viewer.reload(fake, keep_scroll=keep)
+    assert loaded == ["<html></html>"]
+    assert fake._scroll_to_restore == expected

@@ -776,7 +776,7 @@ class Viewer(Gtk.ApplicationWindow):
         every other scheme is ignored. With the ephemeral session in the backend,
         this is what makes "no network access" true rather than aspirational.
         """
-        decision = decide(uri, self.path)
+        decision = decide(uri, self.path, user_navigation=self.view.user_navigation)
         if decision.action is Action.COPY:
             # Copy-button click (see enhance_code_blocks): the link is pure
             # HTML navigation -- document JavaScript stays structurally off.
@@ -875,7 +875,15 @@ class Viewer(Gtk.ApplicationWindow):
         self.view.run_js(js)
 
     def navigate_to(self, path: Path, *, record_history: bool = True) -> None:
-        """Switch the currently displayed document, without opening a new window."""
+        """Switch the currently displayed document, without opening a new window.
+
+        A link to the open document itself (or a query variant of it) re-renders
+        it in place: no history entry, scroll offset kept. A different document
+        starts at the top.
+        """
+        if path.resolve() == self.path:
+            self.reload()
+            return
         if record_history:
             self._back_stack.append(self.path)
             self._forward_stack.clear()
@@ -885,7 +893,7 @@ class Viewer(Gtk.ApplicationWindow):
         self.set_title(self.display_name)
         self._update_nav_sensitivity()
         self._watch()
-        self.reload()
+        self.reload(keep_scroll=False)
 
     def go_back(self) -> bool:
         if self._back_stack:
@@ -1286,8 +1294,10 @@ class Viewer(Gtk.ApplicationWindow):
             is_theme_dark(self.theme_id, fallback=False),
         )
 
-    def reload(self) -> bool:
+    def reload(self, *, keep_scroll: bool = True) -> bool:
         """Re-render the file, preserving the current scroll position.
+
+        keep_scroll=False (another document) starts at the top instead.
 
         The offset is read back into Python BEFORE the new document is
         loaded: a fresh document gets a fresh JS global object, so a value
@@ -1297,7 +1307,7 @@ class Viewer(Gtk.ApplicationWindow):
         """
 
         def _got_scroll(scroll_y: int) -> None:
-            self._scroll_to_restore = scroll_y
+            self._scroll_to_restore = scroll_y if keep_scroll else 0
             # Re-read the desktop dark preference on every render: for the
             # "Auto" theme it decides the Mermaid palette, and the system
             # preference can flip mid-session. Explicit themes override it
