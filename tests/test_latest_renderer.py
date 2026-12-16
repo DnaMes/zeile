@@ -137,3 +137,10 @@ def test_invalidate_drops_the_running_and_the_queued_render():
     gates["a"].set()
     ui.run_next()
     assert delivered == [] and started == ["a"] and not renderer.busy
+
+
+def test_crlf_files_keep_their_frontmatter_stripped(tmp_path):
+    doc = tmp_path / "crlf.md"
+    doc.write_bytes(b"---\r\ntitle: x\r\n---\r\n# Hi\r\n")
+    result = render_document(doc, enable_mermaid=False, dark=False)
+    assert "title: x" not in result.html and "\r" not in result.text

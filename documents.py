@@ -410,7 +410,13 @@ def render_document(
             )
         else:
             # Malformed bytes become U+FFFD instead of aborting the whole render.
-            text = raw.decode("utf-8", errors="replace")
+            # Universal newlines, as Path.read_text() gave: frontmatter detection and
+            # the statistics expect "\n".
+            text = (
+                raw.decode("utf-8", errors="replace")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+            )
             try:
                 body, toc_tokens, code_texts = render_body(
                     text,
