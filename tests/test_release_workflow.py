@@ -51,3 +51,13 @@ def test_no_job_runs_on_always() -> None:
         for step in job.get("steps") or []:
             condition = str(step.get("if", ""))
             assert "always()" not in condition, f"{job_name} step must not be always()"
+
+
+def test_no_workflow_can_reach_a_self_hosted_runner() -> None:
+    # Public repo: a self-hosted runner would run fork-PR code on the homelab host.
+    from pathlib import Path
+
+    for path in Path(".github/workflows").glob("*.yml"):
+        text = path.read_text(encoding="utf-8")
+        assert "self-hosted" not in text, path
+        assert "CI_RUNNER_LABELS" not in text, path

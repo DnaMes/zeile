@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["self-hosted","linux","x64","homelab"]') }}
+    runs-on: ubuntu-latest  # public repo: GitHub-hosted only (#38)
     steps:
       - uses: actions/checkout@v4
 
@@ -79,7 +79,7 @@ jobs:
 
   distro:
     name: distro (${{ matrix.image }})
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["self-hosted","linux","x64","homelab"]') }}
+    runs-on: ubuntu-latest  # public repo: GitHub-hosted only (#38)
     strategy:
       fail-fast: false
       matrix:
