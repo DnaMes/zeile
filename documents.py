@@ -231,11 +231,19 @@ _COPY_ICONS = (
 )
 
 
+# <details>/<summary> are the one pair of allowed tags that hide text on screen. In a
+# code block that would make the copy button copy more than the reader can see (#41),
+# so their tags go and their content stays, visible. The sanitizer has already
+# lower-cased the tags and dropped their attributes.
+_DISCLOSURE_TAG_RE = re.compile(r"</?(?:details|summary)>")
+_BR_RE = re.compile(r"<br\s*/?>")
+
+
 def _pre_plain_text(pre_html: str) -> str:
-    """Plain text content of a rendered <pre> block (tags stripped,
-    entities unescaped). The input came out of the sanitizer, so no raw
+    """Plain text content of a rendered <pre> block (tags stripped, <br> as a
+    newline, entities unescaped). The input came out of the sanitizer, so no raw
     unescaped '<' can hide in a text node."""
-    return html.unescape(re.sub(r"<[^>]+>", "", pre_html))
+    return html.unescape(re.sub(r"<[^>]+>", "", _BR_RE.sub("\n", pre_html)))
 
 
 def enhance_code_blocks(body: str) -> tuple[str, list[str]]:
@@ -248,13 +256,14 @@ def enhance_code_blocks(body: str) -> tuple[str, list[str]]:
 
     def _wrap(match: re.Match[str]) -> str:
         idx = len(texts)
-        texts.append(_pre_plain_text(match.group(0)))
+        pre_html = _DISCLOSURE_TAG_RE.sub("", match.group(0))
+        texts.append(_pre_plain_text(pre_html))
         return (
             '<div class="code-block">'
             f'<a class="code-copy" href="zeile-copy://{idx}"'
             f' title="{html.escape(_("Copy"))}"'
             f' aria-label="{html.escape(_("Copy code"))}">'
-            f"{_COPY_ICONS}</a>{match.group(0)}</div>"
+            f"{_COPY_ICONS}</a>{pre_html}</div>"
         )
 
     return _PRE_BLOCK_RE.sub(_wrap, body), texts
@@ -395,7 +404,8 @@ def flatten_toc(tokens: list[dict], depth: int = 0) -> list[tuple[int, str, str]
     """Flatten the `toc` extension's nested heading tree to (depth, id, name)."""
     flat: list[tuple[int, str, str]] = []
     for token in tokens:
-        flat.append((depth, token["id"], token["name"]))
+        # The toc extension escapes names for HTML; the TOC list shows plain text.
+        flat.append((depth, token["id"], html.unescape(token["name"])))
         flat.extend(flatten_toc(token.get("children", []), depth + 1))
     return flat
 

@@ -584,3 +584,34 @@ def test_classify_local_target(tmp_path: Path) -> None:
     assert classify_local_target(tmp_path / "page.html", doc) == "external"
     assert classify_local_target(tmp_path / "x.svg", doc) == "external"
     assert classify_local_target(tmp_path.parent / "up.md", doc) == "external"
+
+
+def test_toc_names_are_plain_text_not_html_entities():
+    toc = [{"id": "a", "name": "Tom &amp; Jerry &lt;3 &ldquo;q&rdquo;", "children": []}]
+    assert flatten_toc(toc) == [(0, "a", "Tom & Jerry <3 “q”")]
+    body, tokens, _codes = render_body(
+        "# R&D <b>x</b> & more\n", enable_mermaid=False, dark=False
+    )
+    assert flatten_toc(tokens)[0][2] == "R&D x & more"
+
+
+def test_copy_text_equals_the_visible_text_of_a_pre_block():
+    """A <details> inside <pre> would hide text on screen that the copy button copies."""
+    body, _toc, codes = render_body(
+        "<pre><details><summary>sum</summary>hidden</details>a<br>b</pre>\n",
+        enable_mermaid=False,
+        dark=False,
+    )
+    assert "<details" not in body and "<summary" not in body
+    assert "hidden" in body  # now always visible, so the copy is not a surprise
+    assert codes == ["sumhiddena\nb"]
+
+
+def test_details_in_prose_still_work():
+    body, _toc, codes = render_body(
+        "<details><summary>More</summary>\n\ntext\n\n</details>\n\n```\ncode\n```\n",
+        enable_mermaid=False,
+        dark=False,
+    )
+    assert "<details>" in body and "<summary>More</summary>" in body
+    assert codes == ["code\n"]
