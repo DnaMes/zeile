@@ -13,7 +13,16 @@ VERSION = re.search(
 ).group(1)
 ICON_PNG = ROOT / "icons" / "hicolor" / "512x512" / "apps" / "zeile.png"
 
-hiddenimports = []
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata  # noqa: E402
+
+# python-markdown loads "extra", "toc", "pymdownx.tasklist" ... by name (entry points and
+# dotted imports), and Pygments loads lexers by name: none of that is visible to PyInstaller.
+hiddenimports = [
+    *collect_submodules("markdown"),
+    *collect_submodules("pymdownx"),
+    *collect_submodules("pygments"),
+]
+metadata = [*copy_metadata("markdown"), *copy_metadata("pymdown-extensions"), *copy_metadata("pywebview")]
 if sys.platform == "win32":
     hiddenimports += [
         "webview.platforms.winforms",
@@ -43,6 +52,7 @@ a = Analysis(  # noqa: F821
         (str(ROOT / "assets"), "assets"),
         (str(ROOT / "locale"), "locale"),
         (str(ICON_PNG), "icons/hicolor/512x512/apps"),
+        *metadata,
     ],
     hiddenimports=hiddenimports,
     excludes=["gi", "tkinter", "unittest", "pydoc_data", "test"],

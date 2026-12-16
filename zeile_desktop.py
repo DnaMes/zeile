@@ -1165,6 +1165,12 @@ class SelfTest:
         url = f"http://127.0.0.1:{server.port}/nav"
         d.window.load_url(url)
         time.sleep(1.5)
+        # load_url() cleared pywebview's "page is ready" events and a cancelled
+        # navigation never sets them again; the page itself is still the old one.
+        events = d.window.events
+        events.before_load.set()
+        events._pywebviewready.set()
+        events.loaded.set()
         self.record(
             "navigation guard: load_url() reached no server",
             not server.hits,
@@ -1197,7 +1203,9 @@ class SelfTest:
             import webview
 
             info["renderer"] = webview.renderer
-            info["pywebview"] = getattr(webview, "__version__", "")
+            from importlib.metadata import version
+
+            info["pywebview"] = version("pywebview")
         except Exception:  # noqa: BLE001
             pass
         print(f"SELFTEST engine notes: {info['engine_notes']}", flush=True)
