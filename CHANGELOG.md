@@ -7,7 +7,31 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- With an nh3 older than 0.3.7 a crafted `title` or `alt` text could smuggle unsanitized HTML into
+  the page. Document script stayed off and the Content-Security-Policy still applied, so nothing
+  could run or reach the network, but the page could be made to look like anything. Affected: the
+  AppImage, and every install that uses the distribution's nh3 (Debian 13 ships 0.2.18). The
+  Flatpak and the Windows and macOS packages bundle a newer one (#68).
+- A mermaid fence written inside an HTML attribute no longer breaks out of that attribute (#68).
+- An image that points at a device, a named pipe or a `/proc` file is no longer loaded: one line of
+  markdown could make the Linux window read `/dev/zero` until the memory was full (#68).
+- The `{...}` options of a code fence no longer reach the syntax highlighter, except `hl_lines` and
+  `linenums`: a document could pick the highlighter's output format, and `style=...` made the whole
+  document fail to render (#68).
+
+### Changed
+
+- Large documents render up to 6 times faster (plain prose about 1.4 times), with identical output; many mermaid blocks in one
+  file no longer take quadratic time (#68).
+- A render is stopped after 5 minutes and says so, and one that is no longer wanted (you saved
+  again, went to another document or closed the window) is stopped at once (#68).
+
 ### Fixed
+
+- A named pipe or device opened as a document shows an error instead of waiting forever (#68).
+- On macOS the images of one page are embedded up to 100 MB in total (#68).
 
 - Closing the window no longer lets a render or word count that is still running reach it (#60).
 - A scroll made while a slow reload is rendering is kept when the new page lands (#60).

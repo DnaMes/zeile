@@ -538,3 +538,13 @@ msgstr ""
 #: zeile.py:1541
 msgid "monospace/code font selection (saved selection is used otherwise)"
 msgstr ""
+
+#: documents.py
+#, python-format
+msgid "Not a regular file: %s"
+msgstr ""
+
+#: documents.py
+#, python-format
+msgid "Rendering took longer than %d seconds and was stopped."
+msgstr ""
