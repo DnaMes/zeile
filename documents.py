@@ -22,19 +22,23 @@ layers 1 and 2 cannot, which is why they live here.
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import html
 import math
 import re
+import stat
 import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
+from urllib.parse import unquote, urlsplit
 
 import markdown
 import nh3
 
+import mermaid_render
 from i18n import _
 from markdown_ext import (
     GfmAlertExtension,
@@ -192,6 +196,28 @@ _ALLOWED_ATTRIBUTES = {
 _FORCED_ATTRIBUTES = {"input": {"type": "checkbox", "disabled": ""}}
 
 
+# A tag as nh3 serialises it: every attribute value is double-quoted, a `<` in text is
+# always escaped.
+_TAG_RE = re.compile(r'<[^<>"]*(?:"[^"]*"[^<>"]*)*>')
+_QUOTED_RE = re.compile(r'"[^"]*"')
+
+
+def _escape_attribute_brackets(tag: re.Match[str]) -> str:
+    """Escape `<` and `>` inside a tag's attribute values.
+
+    nh3 before 0.3.7 (Debian 13 ships 0.2.18) leaves them raw, which is valid HTML, but
+    everything after the sanitizer finds tags by their brackets: a `<pre>` in a title
+    would be taken for a code block, and the quotes in the markup wrapped around it
+    would end the attribute and turn the rest of its value into live HTML (#68).
+    """
+    text = tag.group(0)
+    if "<" not in text[1:] and ">" not in text[:-1]:
+        return text
+    return _QUOTED_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"), text
+    )
+
+
 def sanitize_html(body: str) -> str:
     """Strip everything nh3.clean() doesn't explicitly allow.
 
@@ -202,12 +228,13 @@ def sanitize_html(body: str) -> str:
     removed here, verified empirically against nh3's actual default+override
     behaviour rather than assumed from its docs.
     """
-    return nh3.clean(
+    clean = nh3.clean(
         body,
         tags=_ALLOWED_TAGS,
         attributes=_ALLOWED_ATTRIBUTES,
         set_tag_attribute_values=_FORCED_ATTRIBUTES,
     )
+    return _TAG_RE.sub(_escape_attribute_brackets, clean)
 
 
 # Code blocks are <pre>...</pre> (codehilite wraps some in a .codehilite
@@ -284,6 +311,23 @@ def read_asset(name: str) -> str:
     return (Path(__file__).resolve().parent / "assets" / name).read_text(encoding="utf-8")
 
 
+# The {...} attributes of a code fence that reach Pygments; python-markdown would pass
+# every one on, so a document could pick the formatter (an image writer that needs
+# fonts) or fail the whole render with `style=x` (#68).
+_FENCE_OPTIONS = frozenset({"hl_lines", "linenums"})
+
+
+def _limit_fence_options(md: markdown.Markdown) -> None:
+    fences = md.preprocessors["fenced_code_block"]
+    handle_attrs = fences.handle_attrs
+
+    def limited(attrs):
+        fence_id, classes, config = handle_attrs(attrs)
+        return fence_id, classes, {k: config[k] for k in config if k in _FENCE_OPTIONS}
+
+    fences.handle_attrs = limited
+
+
 def render_body(
     text: str,
     *,
@@ -321,6 +365,16 @@ def render_body(
         ],
         extension_configs=EXTENSION_CONFIGS,
     )
+    _limit_fence_options(md)
+    # Two changes that only affect speed; the output is the same. smarty (6) normally
+    # runs after prettify (10), whose newline after every block it then searches,
+    # looking each block up among all its siblings: quadratic in the document. And the
+    # pattern Registry re-checks its sort order on each of millions of lookups.
+    smarty = md.treeprocessors["smarty"]
+    md.treeprocessors.deregister("smarty")
+    md.treeprocessors.register(smarty, "smarty", 11)
+    for processor in (smarty, md.treeprocessors["inline"]):
+        processor.inlinePatterns = list(processor.inlinePatterns)
     body = md.convert(text)
     body = sanitize_html(body)
     body = mermaid_ext.resolve(body)
@@ -364,9 +418,101 @@ def build_document(
     )
 
 
+# `src` and `href` in the sanitizer's output. Whole name="value" pairs are skipped, so a
+# title or alt that ends in ` src=` is not mistaken for the attribute itself.
+_ATTRS = r'(?:\s+[\w:-]+="[^"]*")*?'
+IMG_SRC_RE = re.compile(rf'(<img{_ATTRS}\s+src=")([^"]*)(")', re.IGNORECASE)
+A_HREF_RE = re.compile(rf'(<a{_ATTRS}\s+href=")([^"]*)(")', re.IGNORECASE)
+MAX_IMAGE_BYTES = 100 * 1024 * 1024
+
+
+def drop_unreadable_images(page: str, document: Path) -> str:
+    """Empty every local <img src> that is not a regular file of a sane size.
+
+    For a view that reads images from the file system itself (WebKitGTK): a document
+    that names /dev/zero makes it read, and grow, without end; a named pipe never
+    answers, and /proc files report size 0 (#68). http(s) stays: the CSP blocks it.
+    """
+
+    def keep(src: str) -> bool:
+        # A browser reads `\\` as `/` and drops tabs and newlines inside a URL.
+        if not src.isprintable():
+            return False
+        try:
+            parsed = urlsplit(src.strip().replace("\\", "/"))
+            if parsed.scheme in ("http", "https"):
+                return True
+            if parsed.scheme or parsed.netloc:
+                return False
+            info = (document.parent / unquote(parsed.path)).stat()
+        except (OSError, ValueError):
+            return False
+        return stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_IMAGE_BYTES
+
+    return IMG_SRC_RE.sub(
+        lambda m: m.group(0) if keep(html.unescape(m.group(2))) else m.group(1) + '"', page
+    )
+
+
 # A file this large is refused instead of rendered: the conversion is superlinear
 # for hostile shapes and the page would not fit in the webview anyway.
 MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+
+
+# Some shapes (thousands of unclosed links or tags) take python-markdown minutes. The
+# limit is generous, because a large file on a slow machine is legitimate; a render nobody
+# waits for any more is aborted at once (LatestRenderer). Mermaid's own limits (diagrams
+# per document, seconds per diagram) come on top.
+RENDER_TIMEOUT_SEC = 300.0
+
+
+class _Aborted(BaseException):
+    """Raised inside a running job. Not an Exception, so no library code swallows it."""
+
+
+class AbortableJob:
+    """Run a pure-Python function that another thread can stop.
+
+    python-markdown has no cancellation, so the exception is injected into the
+    running thread (PyThreadState_SetAsyncExc). It is delivered between bytecodes: a
+    single long C call (one regex match, one sanitizer pass) finishes first.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread_id: int | None = None
+        self._aborted = False
+
+    def abort(self) -> None:
+        # Once only, and checked before taking the lock: the exception may have landed
+        # in run() while it held the lock, and a second one would hit the cleanup.
+        if self._aborted:
+            return
+        with self._lock:
+            self._aborted = True
+            self._inject(_Aborted)
+
+    def _inject(self, exc: type[BaseException] | None) -> None:
+        if self._thread_id is not None:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(
+                ctypes.c_ulong(self._thread_id), ctypes.py_object(exc) if exc else None
+            )
+
+    def run(self, work, *args, **kwargs):
+        """The result of `work`, or TimeoutError if abort() was called meanwhile."""
+        try:
+            with self._lock:
+                self._thread_id = threading.get_ident()
+                if self._aborted:
+                    raise _Aborted
+            try:
+                return work(*args, **kwargs)
+            finally:
+                with self._lock:
+                    self._inject(None)  # an abort that has not landed yet must not
+                    self._thread_id = None
+        except _Aborted:
+            raise TimeoutError("render aborted") from None
 
 
 class RenderedDocument(NamedTuple):
@@ -399,6 +545,9 @@ def render_document(
     toc_tokens: list[dict] = []
     text = ""
     try:
+        # Opening a named pipe would wait forever, a device may never end.
+        if stat.S_IFMT(path.stat().st_mode) not in (stat.S_IFREG, stat.S_IFDIR):
+            raise OSError(_("Not a regular file: %s") % path)
         with path.open("rb") as fh:
             raw = fh.read(MAX_DOCUMENT_BYTES + 1)
     except OSError as exc:
@@ -419,8 +568,19 @@ def render_document(
                 .replace("\r\n", "\n")
                 .replace("\r", "\n")
             )
+            limit = RENDER_TIMEOUT_SEC
+            if enable_mermaid:
+                limit += (
+                    mermaid_render.MAX_DIAGRAMS_PER_DOCUMENT
+                    * mermaid_render.RENDER_TIMEOUT_SEC
+                )
+            job = AbortableJob()
+            timer = threading.Timer(limit, job.abort)
+            timer.daemon = True
+            timer.start()
             try:
-                body, toc_tokens, code_texts = render_body(
+                body, toc_tokens, code_texts = job.run(
+                    render_body,
                     text,
                     enable_mermaid=enable_mermaid,
                     dark=dark,
@@ -428,9 +588,15 @@ def render_document(
                     body_font_id=body_font_id,
                     code_font_id=code_font_id,
                 )
+            except TimeoutError:
+                body = _error_body(
+                    _("Cannot render this document"),
+                    _("Rendering took longer than %d seconds and was stopped.") % limit,
+                )
             except Exception as exc:  # e.g. RecursionError on absurd nesting
                 body = _error_body(_("Cannot render this document"), repr(exc))
-                toc_tokens, code_texts = [], []
+            finally:
+                timer.cancel()
 
     page = build_document(
         body,
@@ -460,7 +626,8 @@ class LatestRenderer:
     Every submit() bumps a generation counter. A result whose generation is no
     longer current is dropped, and at most one worker runs at a time: requests
     that arrive while it is busy collapse into a single follow-up (the latest),
-    so a burst of saves never queues more than one extra render. `post` runs a
+    so a burst of saves never queues more than one extra render, and the superseded
+    run is aborted instead of finished for nothing. `post` runs a
     callable on the UI thread (GLib.idle_add in the shell); `deliver(request,
     result)` is called there, never on the worker. If `work` raises, the newest
     request's `on_error(request, exc)` is called there instead.
@@ -474,29 +641,37 @@ class LatestRenderer:
         self.generation = 0
         self.busy = False
         self._pending: tuple[int, object] | None = None
+        self._job = AbortableJob()
 
     def invalidate(self) -> None:
         """Drop whatever is running or queued: its result will not be delivered."""
         self.generation += 1
         self._pending = None
+        if self.busy:
+            self._job.abort()
 
     def submit(self, request) -> None:
         """Call on the UI thread only."""
         self.generation += 1
         if self.busy:
             self._pending = (self.generation, request)
+            self._job.abort()
             return
         self._start(self.generation, request)
 
     def _start(self, generation: int, request) -> None:
         self.busy = True
+        self._job = AbortableJob()
         threading.Thread(
-            target=self._run, args=(generation, request), name="zeile-render", daemon=True
+            target=self._run,
+            args=(self._job, generation, request),
+            name="zeile-render",
+            daemon=True,
         ).start()
 
-    def _run(self, generation: int, request) -> None:
+    def _run(self, job: AbortableJob, generation: int, request) -> None:
         try:
-            result = self._work(request)
+            result = job.run(self._work, request)
         except Exception as exc:
             result = exc
         self._post(self._finish, generation, request, result)
@@ -504,11 +679,13 @@ class LatestRenderer:
     def _finish(self, generation: int, request, result) -> bool:
         self.busy = False
         try:
-            if isinstance(result, Exception):
+            if generation != self.generation:
+                pass  # superseded, usually aborted
+            elif isinstance(result, Exception):
                 print(f"zeile: render failed: {result!r}", file=sys.stderr)
-                if self._on_error is not None and generation == self.generation:
+                if self._on_error is not None:
                     self._on_error(request, result)
-            elif generation == self.generation:
+            else:
                 self._deliver(request, result)
         finally:
             if self._pending is not None:

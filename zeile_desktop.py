@@ -51,7 +51,14 @@ from typing import Any, Protocol
 from urllib.parse import ParseResult, parse_qs, quote, unquote, urlparse
 from urllib.request import url2pathname
 
-from documents import flatten_toc, is_network_path, render, safe_display
+from documents import (
+    A_HREF_RE,
+    IMG_SRC_RE,
+    flatten_toc,
+    is_network_path,
+    render,
+    safe_display,
+)
 from i18n import _, _n
 from preferences import (
     BODY_FONT_OPTIONS,
@@ -77,6 +84,8 @@ ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.4, 3.0, 0.1
 # ShellExecute / `open` would run an executable that sits next to the document.
 EXTERNAL_SCHEMES = frozenset({"http", "https", "mailto"})
 MAX_INLINE_IMAGE_BYTES = 25 * 1024 * 1024
+# All data: images of one page together: a document can name one large file many times.
+MAX_INLINE_TOTAL_BYTES = 100 * 1024 * 1024
 _IMAGE_MIME = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -408,10 +417,6 @@ def unwrap_open_link(uri: str) -> str | None:
     return inner if inner.startswith("file:///") else None
 
 
-_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")', re.IGNORECASE)
-_A_HREF_RE = re.compile(r'(<a\b[^>]*?\bhref=")([^"]*)(")', re.IGNORECASE)
-
-
 def inline_local_images(page: str, document: Path, images: ImageStore | None = None) -> str:
     """Make relative <img src> work in a page that has no file base.
 
@@ -423,6 +428,7 @@ def inline_local_images(page: str, document: Path, images: ImageStore | None = N
     else stays as it is and the CSP blocks it.
     """
     document = document.resolve()
+    budget = MAX_INLINE_TOTAL_BYTES
 
     def repl(match: re.Match[str]) -> str:
         parsed = _split_relative(html.unescape(match.group(2)))
@@ -440,13 +446,17 @@ def inline_local_images(page: str, document: Path, images: ImageStore | None = N
             if images is not None:
                 src = images.url_for(target, _IMAGE_MIME[suffix])
             else:
+                nonlocal budget
+                budget -= target.stat().st_size
+                if budget < 0:
+                    return match.group(0)
                 data = base64.b64encode(target.read_bytes()).decode("ascii")
                 src = f"data:{_IMAGE_MIME[suffix]};base64,{data}"
         except (OSError, ValueError):
             return match.group(0)
         return f"{match.group(1)}{src}{match.group(3)}"
 
-    return _IMG_SRC_RE.sub(repl, page)
+    return IMG_SRC_RE.sub(repl, page)
 
 
 def rewrite_relative_links(page: str, document: Path) -> str:
@@ -476,7 +486,7 @@ def rewrite_relative_links(page: str, document: Path) -> str:
             uri += "#" + parsed.fragment
         return f"{match.group(1)}{html.escape(open_link(uri), quote=True)}{match.group(3)}"
 
-    return _A_HREF_RE.sub(repl, page)
+    return A_HREF_RE.sub(repl, page)
 
 
 def render_page(

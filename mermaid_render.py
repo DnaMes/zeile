@@ -259,6 +259,9 @@ def _run_mmdc(argv: list[str], cwd: Path, timeout: float) -> subprocess.Complete
                 if stream is not None:
                     stream.close()
         raise subprocess.TimeoutExpired(argv, timeout, stderr=exc.stderr) from None
+    except BaseException:  # the render was aborted: do not leave the browser running
+        _kill_tree(proc)
+        raise
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 

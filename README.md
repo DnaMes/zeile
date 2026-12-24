@@ -288,6 +288,12 @@ API, not assumed:
 - **A Content-Security-Policy** (`default-src 'none'`) is set on the
   generated document, closing the one vector that needs no script at all —
   an `<img src=http://tracker/pixel>` beacon.
+- **Local images must be real files.** On Linux an image whose path is a device, a
+  named pipe, a `/proc` file or larger than 100 MB is left out, so a document cannot
+  make the viewer read `/dev/zero` until the memory is full.
+- **A render is bounded:** files over 20 MB are refused and a render is stopped after
+  5 minutes. `tests/hostile/` holds the hostile documents the pipeline is tested and
+  fuzzed against.
 - **No network access** (with `--enable-mermaid` the opt-in `mmdc` helper, which
   runs a headless Chromium, is the one external process and is not network-isolated
   by zeile). The WebView uses an ephemeral `NetworkSession` (no

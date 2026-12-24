@@ -53,6 +53,14 @@ _OTHER_OPEN_RE = re.compile(
 _OTHER_CLOSE_RE = re.compile(r"(?P<fence>~{3,}|`{3,})[ ]*")
 
 
+# MermaidExtension.resolve(): a nonce in text, or a whole tag (the sanitizer guarantees
+# that no attribute value holds a raw bracket).
+_NONCE_RE = re.compile(r"zeilemermaid[0-9a-f]{32}")
+_NONCE_OR_TAG_RE = re.compile(
+    rf"<p>(?P<wrapped>{_NONCE_RE.pattern})</p>|(?P<bare>{_NONCE_RE.pattern})|<[^>]*>"
+)
+
+
 def _index_closers(lines: list[str]) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
     """Line numbers of every possible closing line, by what a closer must match.
 
@@ -136,7 +144,7 @@ class MermaidPreprocessor(Preprocessor):
 
     def _replace(self, indent: str, body: str) -> str:
         source = _dedent(body, indent)
-        nonce = secrets.token_hex(16)
+        nonce = f"zeilemermaid{secrets.token_hex(16)}"
         self.pending[nonce] = self._render(source)
         return self.md.htmlStash.store(nonce)
 
@@ -188,15 +196,23 @@ class MermaidExtension(Extension):
         "fixed" by the HTML parser at render time. Strip the wrapper when
         present; fall back to a bare substitution for any other context
         (e.g. a fence inside a list item may wrap differently).
+
+        A fence written inside a raw HTML attribute leaves its nonce in the attribute
+        value. The fragment's quotes would end that value, so there the nonce is only
+        removed (#68). One pass over the body: a search per diagram is quadratic.
         """
         assert self.preprocessor is not None, "extendMarkdown() was not called"
-        for nonce, fragment in self.preprocessor.pending.items():
-            wrapped = re.compile(rf"<p>{re.escape(nonce)}</p>")
-            if wrapped.search(body):
-                body = wrapped.sub(lambda _m: fragment, body, count=1)
-            else:
-                body = body.replace(nonce, fragment, 1)
-        return body
+        pending = self.preprocessor.pending
+        if not pending:
+            return body
+
+        def replace(match: re.Match[str]) -> str:
+            nonce = match.group("wrapped") or match.group("bare")
+            if nonce:
+                return pending.get(nonce, match.group(0))
+            return _NONCE_RE.sub("", match.group(0))
+
+        return _NONCE_OR_TAG_RE.sub(replace, body)
 
 
 class LanguageGuessPreprocessor(Preprocessor):
