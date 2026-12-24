@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; Copyright (C) 2026 André Semek (erdlabs)
 ; Per-user installer for the Windows build. Needs no administrator rights.
-;   iscc /DAppVersion=0.6.1 /DSourceDir=dist\zeile /DOutputDir=dist packaging\windows\zeile.iss
+;   iscc /DAppVersion=0.6.2 /DSourceDir=dist\zeile /DOutputDir=dist packaging\windows\zeile.iss
 #ifndef AppVersion
   #error Pass /DAppVersion=x.y.z
 #endif
