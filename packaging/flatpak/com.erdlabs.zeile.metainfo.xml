@@ -71,6 +71,12 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.6.2" date="2026-12-25">
+      <description>
+        <p>Security: with an older nh3 library a crafted file could put unsanitized HTML into the page; images that point at devices are no longer loaded. Large documents render up to six times faster, and a render that takes too long is stopped.</p>
+        <p xml:lang="de">Sicherheit: Mit einer älteren nh3-Bibliothek konnte eine präparierte Datei ungefiltertes HTML in die Seite bringen; Bilder, die auf Geräte zeigen, werden nicht mehr geladen. Große Dokumente rendern bis zu sechsmal schneller, und ein zu langes Rendern wird abgebrochen.</p>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-16">
       <description>
         <p>Very large markdown files no longer freeze the window: rendering runs in the background and only the newest result is shown. Fixes for links to symlinked documents, PDF export, the macOS language choice and Mermaid rendering.</p>

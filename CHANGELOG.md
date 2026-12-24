@@ -7,6 +7,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-25
+
 ### Security
 
 - With an nh3 older than 0.3.7 a crafted `title` or `alt` text could smuggle unsanitized HTML into

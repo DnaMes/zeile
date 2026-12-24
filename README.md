@@ -396,8 +396,8 @@ a checksumed Linux source archive to the GitHub Release.
   installer) and macOS (PyInstaller `.app`, dmg, zip) packages on native `windows-latest` and
   macOS runners, runs the shell tests and the real-window `--self-test` first and smoke-tests the
   built binaries last; `release.yml` calls it on a tag and lists the artefacts in `SHA256SUMS`.
-- `scripts/check_version.py` — checks the version copies in `pyproject.toml`, `zeile.py`,
-  `zeile_desktop.py` and `packaging/PKGBUILD`; the release workflow refuses drift.
+- `scripts/check_version.py` — checks the version copies in `pyproject.toml`, `zeile.py`
+  and `zeile_desktop.py`; the release workflow refuses drift.
 
 ## Platform support
 
@@ -421,10 +421,13 @@ User-visible strings go through `po/` (English and German). Report security
 problems privately, see [SECURITY.md](SECURITY.md).
 
 Release flow: bump the version in `pyproject.toml`, `zeile.py` and
-`packaging/PKGBUILD` together (`scripts/check_version.py` verifies the three
+`zeile_desktop.py` together (`scripts/check_version.py` verifies the three
 copies), add the changelog entry, then push an annotated `vX.Y.Z` tag —
 `.github/workflows/release.yml` validates the tag and publishes the checksumed
-source archive. Nothing is tagged that did not ship.
+source archive. After that, move the Arch and Flathub recipes to the new tag and
+its archive checksum in one commit (`scripts/verify_packaging_pins.py` checks
+it); until then they keep pointing at the last release. Nothing is tagged that
+did not ship.
 
 Everything in this repository ships under GPL-3.0-or-later, and the icons and
 logo are the author's own work.

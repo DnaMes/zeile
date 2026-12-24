@@ -30,7 +30,11 @@ def test_submission_templates_exist() -> None:
 
 def test_aur_and_flathub_pins_match_each_other() -> None:
     mod = _load_verify()
-    version = mod._version()
+    # The published version, which trails pyproject.toml between a release commit
+    # and the pins commit after its tag.
+    version = re.search(
+        r"^pkgver=(\S+)$", mod.PKGBUILD.read_text(encoding="utf-8"), re.MULTILINE
+    ).group(1)
     pkg_sum, pkg_url = mod._pkgbuild_pin()
     src_sum = mod._srcinfo_pin()
     flat_sum, flat_url = mod._flathub_pin()
@@ -38,6 +42,7 @@ def test_aur_and_flathub_pins_match_each_other() -> None:
 
     assert pkg_sum == src_sum == flat_sum
     assert pkg_url == expected
+    assert f"::{expected}" in mod.SRCINFO.read_text(encoding="utf-8")
     assert flat_url == expected
     assert re.fullmatch(r"[a-f0-9]{64}", pkg_sum)
 

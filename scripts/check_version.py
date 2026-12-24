@@ -4,10 +4,14 @@
 """Check that zeile's hand-maintained version copies agree.
 
 The application intentionally remains a dependency-light script rather than a
-Python package with a build backend, so the version appears in four files:
-the project metadata, the About dialogs of the two shells, and the Arch package
-recipe. This script makes the old release-checklist warning machine-checkable and is used
-by the release workflow before an artifact is published.
+Python package with a build backend, so the version appears in three files:
+the project metadata and the About dialogs of the two shells. This script makes
+the old release-checklist warning machine-checkable and is used by the release
+workflow before an artifact is published.
+
+The Arch and Flathub recipes are not checked here: they pin the checksum of the
+tag archive, which exists only after the tag, so they follow in their own commit
+(scripts/verify_packaging_pins.py).
 """
 
 from __future__ import annotations
@@ -24,14 +28,12 @@ def read_versions() -> dict[str, str]:
     values: dict[str, str] = {}
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     zeile = (ROOT / "zeile.py").read_text(encoding="utf-8")
-    pkgbuild = (ROOT / "packaging" / "PKGBUILD").read_text(encoding="utf-8")
     desktop = (ROOT / "zeile_desktop.py").read_text(encoding="utf-8")
 
     for name, pattern, text in (
         ("pyproject.toml", r'^version\s*=\s*"([^"]+)"$', pyproject),
         ("zeile.py", r'^__version__\s*=\s*"([^"]+)"$', zeile),
         ("zeile_desktop.py", r'^__version__\s*=\s*"([^"]+)"$', desktop),
-        ("packaging/PKGBUILD", r"^pkgver=([^\n]+)$", pkgbuild),
     ):
         match = re.search(pattern, text, re.MULTILINE)
         if match is None:

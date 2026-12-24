@@ -38,7 +38,7 @@ arch)
         useradd -m builder; install -d -o builder /build
         v="$(sed -n "s/^version = \"\(.*\)\"/\1/p" pyproject.toml)"
         git archive --format=tar.gz --prefix="zeile-$v/" HEAD > "/build/zeile-$v.tar.gz"
-        sed "s|^source=.*|source=(\"zeile-\$pkgver.tar.gz\")|; s|^sha256sums=.*|sha256sums=(SKIP)|" \
+        sed "s|^pkgver=.*|pkgver=$v|; s|^source=.*|source=(\"zeile-\$pkgver.tar.gz\")|; s|^sha256sums=.*|sha256sums=(SKIP)|" \
             packaging/PKGBUILD > /build/PKGBUILD
         chown -R builder /build; cd /build
         su builder -c "makepkg -f --nodeps --noprogressbar" >/dev/null
