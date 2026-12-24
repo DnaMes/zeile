@@ -40,9 +40,11 @@ from documents import (  # noqa: E402
     EXTENSIONS,
     DocumentStats,
     LatestRenderer,
+    RenderedDocument,
     build_document,
     classify_local_target,
     compute_document_stats,
+    drop_unreadable_images,
     enhance_code_blocks,
     flatten_toc,
     read_asset,
@@ -298,6 +300,12 @@ def _ensure_gtk_css() -> None:
 _safe_display = safe_display
 
 
+def _render_request(request: dict) -> RenderedDocument:
+    """Runs on the render worker thread."""
+    result = render_document(request["path"], **request["opts"])
+    return result._replace(html=drop_unreadable_images(result.html, request["path"]))
+
+
 class Viewer(Gtk.ApplicationWindow):
     def __init__(
         self,
@@ -389,7 +397,7 @@ class Viewer(Gtk.ApplicationWindow):
         # Rendering and statistics run on worker threads; only the newest result
         # reaches the UI (see documents.LatestRenderer).
         self._renderer = LatestRenderer(
-            lambda req: render_document(req["path"], **req["opts"]),
+            _render_request,
             self._apply_render,
             GLib.idle_add,
             self._render_failed,

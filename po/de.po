@@ -551,6 +551,16 @@ msgstr ""
 "Auswahl der Monospace-/Code-Schriftart (sonst wird die gespeicherte Auswahl "
 "verwendet)"
 
+#: documents.py
+#, python-format
+msgid "Not a regular file: %s"
+msgstr "Keine normale Datei: %s"
+
+#: documents.py
+#, python-format
+msgid "Rendering took longer than %d seconds and was stopped."
+msgstr "Das Rendern dauerte länger als %d Sekunden und wurde abgebrochen."
+
 #~ msgid ""
 #~ "zeile cannot make this web view safe, so it will not show any document."
 #~ msgstr ""

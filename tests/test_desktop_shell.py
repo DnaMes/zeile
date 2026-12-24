@@ -648,22 +648,13 @@ def test_a_canary_page_that_never_loads_fails_closed(tmp_path: Path, doc: Path) 
     assert driver.shell.locked and driver.exit_code == zd.EXIT_FAIL_CLOSED
 
 
-def test_a_hardened_webview_opens_the_document(
-    tmp_path: Path, doc: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class NoThread:  # the file-watcher thread would poll forever
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
-
-        def start(self) -> None:
-            pass
-
-    monkeypatch.setattr(zd.threading, "Thread", NoThread)
+def test_a_hardened_webview_opens_the_document(tmp_path: Path, doc: Path) -> None:
     window = FakeWindow()
     driver = _driver(window, doc, tmp_path)
     driver.backend.harden = lambda: []  # type: ignore[method-assign]
     driver.backend.eval_js = lambda js: True  # type: ignore[method-assign]
     driver.backend.set_title = lambda title: None  # type: ignore[method-assign]
+    driver._watch = lambda: None  # type: ignore[method-assign]  # polls forever
     driver._boot()
     assert not driver.shell.locked and driver.exit_code == 0
     assert "Title" in window.pages[-1]
