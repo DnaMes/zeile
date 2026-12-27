@@ -22,6 +22,7 @@ DEFAULTS = {
     "window_h": "1000",
     "window_maximized": "false",
     "intro_seen": "false",
+    "show_frontmatter": "false",
 }
 
 

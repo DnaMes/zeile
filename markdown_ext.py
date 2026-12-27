@@ -239,7 +239,14 @@ class LanguageGuessPreprocessor(Preprocessor):
 
     _FENCE_OPEN = re.compile(r"^(?P<fence>[`~]{3,})[ ]*(?P<info>.*?)[ ]*$")
 
+    def __init__(self, md) -> None:
+        super().__init__(md)
+        # (normalized_lang, raw_body) for each non-mermaid fenced block in order,
+        # used by documents.enhance_code_blocks() for optional language badges.
+        self.fenced_langs: list[tuple[str, str]] = []
+
     def run(self, lines: list[str]) -> list[str]:
+        self.fenced_langs = []
         out = list(lines)
         n = len(out)
         i = 0
@@ -256,11 +263,21 @@ class LanguageGuessPreprocessor(Preprocessor):
             j = i + 1
             while j < n and not close_re.match(out[j]):
                 j += 1
-            if j < n and not info:
-                # fenced_code-recognized block with no language: detect.
-                lang = guess_code_language("\n".join(out[i + 1 : j]))
+            if j < n:
+                body = "\n".join(out[i + 1 : j])
+                lang: str | None = None
+                if not info:
+                    # fenced_code-recognized block with no language: detect.
+                    lang = guess_code_language(body)
+                    if lang:
+                        out[i] = fence + lang
+                else:
+                    # Take the first token unless it's a mermaid fence or attribute block.
+                    token = info.split()[0]
+                    if token.lower() != "mermaid" and not token.startswith("{"):
+                        lang = token
                 if lang:
-                    out[i] = fence + lang
+                    self.fenced_langs.append((lang.lower(), body))
             # Jump past the whole block either way: labeled blocks need no
             # rewrite, and inner lines must not be re-scanned as opens.
             i = j + 1 if j < n else n
@@ -279,7 +296,7 @@ class LanguageGuessExtension(Extension):
 
 
 GFM_ALERT_RE = re.compile(
-    r"^\[!(?P<kind>NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*"
+    r"^\[!(?P<kind>NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?P<fold>[+-])?[ \t]*"
     r"(?P<title>[^\n]*)(?:\n(?P<rest>.*))?$",
     re.DOTALL | re.IGNORECASE,
 )
@@ -292,6 +309,10 @@ class GfmAlertTreeprocessor(Treeprocessor):
     `[!IMPORTANT]`, `[!WARNING]`, or `[!CAUTION]`. Converts each alert section
     into `<div class="admonition {kind}">` and prepends an admonition title
     (`<p class="admonition-title">Title</p>`).
+
+    Optional Obsidian-style fold markers (`[!NOTE]+` expanded, `[!NOTE]-`
+    collapsed) emit `<details class="admonition {kind}">` with a
+    `<summary class="admonition-title">` so callouts collapse with zero JS.
 
     Handles adjacent alerts and mixed blockquote/alert sections by splitting
     them into distinct sibling blocks in their parent container.
@@ -329,12 +350,20 @@ class GfmAlertTreeprocessor(Treeprocessor):
             m = GFM_ALERT_RE.match(c.text) if (c.tag == "p" and c.text) else None
             if m:
                 kind = m.group("kind").lower()
+                fold = m.group("fold")
                 custom_title = m.group("title").strip()
                 rest = m.group("rest")
                 title = custom_title if custom_title else kind.capitalize()
 
-                current_block = etree.Element("div", {"class": f"admonition {kind}"})
-                title_el = etree.Element("p", {"class": "admonition-title"})
+                if fold:
+                    attrs = {"class": f"admonition {kind}"}
+                    if fold == "+":
+                        attrs["open"] = "open"
+                    current_block = etree.Element("details", attrs)
+                    title_el = etree.Element("summary", {"class": "admonition-title"})
+                else:
+                    current_block = etree.Element("div", {"class": f"admonition {kind}"})
+                    title_el = etree.Element("p", {"class": "admonition-title"})
                 title_el.text = title
                 current_block.append(title_el)
 

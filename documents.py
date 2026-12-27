@@ -60,6 +60,9 @@ EXTENSIONS = [
     "smarty",
     "toc",
     "pymdownx.tasklist",
+    "pymdownx.mark",
+    "pymdownx.caret",
+    "pymdownx.tilde",
 ]
 
 EXTENSION_CONFIGS = {
@@ -83,21 +86,116 @@ _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTAL
 # comment.
 _YAML_KEY_RE = re.compile(r"[^\s#-][^:]*:(?:\s|$)")
 _YAML_OTHER_RE = re.compile(r"\s|-(?:\s|$)|#")
+_MAX_FRONTMATTER_ENTRIES = 12
+_MAX_FRONTMATTER_LIST_ITEMS = 20
+_MAX_FRONTMATTER_VALUE_CHARS = 200
 
 
-def _strip_frontmatter(text: str) -> str:
+def _split_frontmatter(text: str) -> tuple[str | None, str]:
+    """Return `(raw_yaml_block, remaining_text)` if `text` starts with YAML frontmatter."""
     match = _FRONTMATTER_RE.match(text)
     if match is None:
-        return text
-    lines = match.group(1).split("\n")
+        return None, text
+    raw = match.group(1)
+    lines = raw.split("\n")
     while lines and lines[0].startswith("#"):  # leading YAML comments
         lines = lines[1:]
     if not lines or not _YAML_KEY_RE.match(lines[0]):
-        return text
+        return None, text
     for line in lines[1:]:
         if line.strip() and not (_YAML_KEY_RE.match(line) or _YAML_OTHER_RE.match(line)):
-            return text
-    return text[match.end() :]
+            return None, text
+    return raw, text[match.end() :]
+
+
+def _strip_frontmatter(text: str) -> str:
+    return _split_frontmatter(text)[1]
+
+
+def _parse_frontmatter_entries(raw: str) -> list[tuple[str, str | list[str]]]:
+    """Parse simple scalar and list YAML frontmatter entries without external deps."""
+    entries: list[tuple[str, str | list[str]]] = []
+    current_key: str | None = None
+    current_list: list[str] | None = None
+
+    def _clean_scalar(val: str) -> str:
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        return val[:_MAX_FRONTMATTER_VALUE_CHARS]
+
+    def _flush() -> None:
+        nonlocal current_key, current_list
+        if current_key is not None and current_list is not None:
+            entries.append((current_key, current_list))
+        current_key = None
+        current_list = None
+
+    for line in raw.split("\n"):
+        if len(entries) >= _MAX_FRONTMATTER_ENTRIES:
+            break
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if current_list is not None and stripped.startswith("- "):
+            if len(current_list) < _MAX_FRONTMATTER_LIST_ITEMS:
+                item = _clean_scalar(stripped[2:])
+                if item:
+                    current_list.append(item)
+            continue
+        if not line[0].isspace() and ":" in line:
+            _flush()
+            key, _, rest = line.partition(":")
+            key = key.strip()[:60]
+            if not key:
+                continue
+            rest = rest.strip()
+            if not rest:
+                current_key = key
+                current_list = []
+            elif rest.startswith("[") and rest.endswith("]"):
+                items = [
+                    _clean_scalar(part)
+                    for part in rest[1:-1].split(",")
+                    if _clean_scalar(part)
+                ][:_MAX_FRONTMATTER_LIST_ITEMS]
+                if items:
+                    entries.append((key, items))
+            else:
+                entries.append((key, _clean_scalar(rest)))
+    _flush()
+    return entries[:_MAX_FRONTMATTER_ENTRIES]
+
+
+def _render_frontmatter_card(entries: list[tuple[str, str | list[str]]]) -> str:
+    """Render parsed frontmatter as a static, escaped metadata card (post-sanitizer)."""
+    if not entries:
+        return ""
+    rows: list[str] = []
+    for key, value in entries:
+        esc_key = html.escape(key)
+        if isinstance(value, list):
+            if not value:
+                continue
+            pills = "".join(
+                f'<span class="frontmatter-tag">{html.escape(item)}</span>'
+                for item in value
+            )
+            esc_val = f'<span class="frontmatter-tags">{pills}</span>'
+        else:
+            if not value:
+                continue
+            esc_val = html.escape(value)
+        rows.append(
+            f'<dt class="frontmatter-key">{esc_key}</dt>'
+            f'<dd class="frontmatter-value">{esc_val}</dd>'
+        )
+    if not rows:
+        return ""
+    return (
+        '<aside class="frontmatter-card" aria-label="Metadata">'
+        f'<dl class="frontmatter-grid">{"".join(rows)}</dl></aside>'
+    )
 
 
 def _visible_text(text: str) -> str:
@@ -184,6 +282,8 @@ _ALLOWED_ATTRIBUTES = {
     "li": {"id", "class"},
     "sup": {"id"},
     "a": {"id", "href", "class", "name"},
+    "details": {"open", "class"},
+    "summary": {"class"},
     # pymdownx.tasklist checkboxes. `type` and `disabled` are forced by
     # _FORCED_ATTRIBUTES below, so only `checked` is taken from the document.
     "input": {"checked"},
@@ -240,7 +340,12 @@ def sanitize_html(body: str) -> str:
 # Code blocks are <pre>...</pre> (codehilite wraps some in a .codehilite
 # div, plain/indented ones are bare). Non-greedy so each block maps to one
 # match; a <pre> can never nest inside another in valid HTML.
-_PRE_BLOCK_RE = re.compile(r"<pre\b[^>]*>.*?</pre>", re.S)
+# Line-number gutters (<td class="linenos">...</td>) are matched first so
+# `enhance_code_blocks` skips them and never attaches a copy button to row numbers.
+_PRE_BLOCK_RE = re.compile(
+    r'<td class="linenos">.*?</td>|(?P<pre><pre\b[^>]*>.*?</pre>)', re.S
+)
+_SAFE_LANG_RE = re.compile(r"^[a-zA-Z0-9_+#.-]{1,32}$")
 
 # Copy affordance for code blocks. The button is an <a> with a zeile-copy:
 # URI, NOT a <button> with JS: document JavaScript is structurally disabled
@@ -282,20 +387,50 @@ def _pre_plain_text(pre_html: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", _BR_RE.sub("\n", pre_html)))
 
 
-def enhance_code_blocks(body: str) -> tuple[str, list[str]]:
-    """Wrap every <pre> block with a copy affordance.
+def enhance_code_blocks(
+    body: str,
+    langs: list[str | None] | None = None,
+    fenced_langs: list[tuple[str, str]] | None = None,
+) -> tuple[str, list[str]]:
+    """Wrap every <pre> block with a copy affordance and optional language badge.
 
     Returns (new_body, plain_texts): plain_texts[i] is what clicking the
     i-th block's copy link puts on the clipboard, in document order.
     """
     texts: list[str] = []
+    fenced_cursor = 0
+
+    def _match_fenced_lang(plain: str) -> str | None:
+        nonlocal fenced_cursor
+        if not fenced_langs:
+            return None
+        norm_plain = plain.rstrip("\n")
+        for pos in range(fenced_cursor, len(fenced_langs)):
+            lang, raw_body = fenced_langs[pos]
+            if norm_plain == raw_body.rstrip("\n"):
+                fenced_cursor = pos + 1
+                return lang
+        return None
 
     def _wrap(match: re.Match[str]) -> str:
+        pre = match.group("pre")
+        if pre is None:
+            return match.group(0)
         idx = len(texts)
-        pre_html = _DISCLOSURE_TAG_RE.sub("", match.group(0))
-        texts.append(_pre_plain_text(pre_html))
+        pre_html = _DISCLOSURE_TAG_RE.sub("", pre)
+        plain = _pre_plain_text(pre_html)
+        texts.append(plain)
+        lang: str | None = None
+        if langs and idx < len(langs):
+            lang = langs[idx]
+        elif fenced_langs:
+            lang = _match_fenced_lang(plain)
+        badge = ""
+        if lang and _SAFE_LANG_RE.match(lang):
+            badge = f'<span class="code-lang-badge">{html.escape(lang)}</span>'
         return (
             '<div class="code-block">'
+            f"{badge}"
             f'<a class="code-copy" href="zeile-copy://{idx}"'
             f' title="{html.escape(_("Copy"))}"'
             f' aria-label="{html.escape(_("Copy code"))}">'
@@ -336,6 +471,7 @@ def render_body(
     theme_id: str = "auto",
     body_font_id: str = "system",
     code_font_id: str = "system",
+    show_frontmatter: bool = False,
 ) -> tuple[str, list[dict], list[str]]:
     """Convert markdown text to sanitized HTML body content.
 
@@ -354,7 +490,12 @@ def render_body(
     # Mermaid SVGs are pre-rendered with a light/dark palette baked in, so a
     # theme's darkness (not the system preference) decides the mmdc theme.
     theme_dark = is_theme_dark(theme_id, fallback=dark)
-    text = _strip_frontmatter(text)
+    raw_frontmatter, text = _split_frontmatter(text)
+    frontmatter_card = (
+        _render_frontmatter_card(_parse_frontmatter_entries(raw_frontmatter))
+        if show_frontmatter and raw_frontmatter is not None
+        else ""
+    )
     mermaid_ext = MermaidExtension(enable_mermaid=enable_mermaid, dark=theme_dark)
     md = markdown.Markdown(
         extensions=[
@@ -378,7 +519,11 @@ def render_body(
     body = md.convert(text)
     body = sanitize_html(body)
     body = mermaid_ext.resolve(body)
-    body, code_texts = enhance_code_blocks(body)
+    lang_pre = md.preprocessors["zeile-lang-guess"]
+    fenced_langs = getattr(lang_pre, "fenced_langs", None)
+    body, code_texts = enhance_code_blocks(body, fenced_langs=fenced_langs)
+    if frontmatter_card:
+        body = frontmatter_card + body
     return body, md.toc_tokens, code_texts  # type: ignore[attr-defined]
 
 
@@ -413,7 +558,9 @@ def build_document(
         f"<meta http-equiv='Content-Security-Policy' content=\"{_CSP}\">"
         f"<title>{html.escape(title)}</title>"
         f"<style>{stylesheet}</style>"
-        "</head><body><article class='markdown-body'>"
+        "</head><body>"
+        '<div class="zeile-progress" aria-hidden="true"></div>'
+        "<article class='markdown-body'>"
         f"{body}</article></body></html>"
     )
 
@@ -535,6 +682,7 @@ def render_document(
     body_font_id: str = "system",
     code_font_id: str = "system",
     reading_width: str = "standard",
+    show_frontmatter: bool = False,
 ) -> RenderedDocument:
     """Read `path` once, render and sanitize it. Safe to call from a worker thread.
 
@@ -587,6 +735,7 @@ def render_document(
                     theme_id=theme_id,
                     body_font_id=body_font_id,
                     code_font_id=code_font_id,
+                    show_frontmatter=show_frontmatter,
                 )
             except TimeoutError:
                 body = _error_body(

@@ -96,6 +96,7 @@ _DEFAULT_SETTINGS = {
     "body_font": "system",
     "code_font": "system",
     "reading_width": "standard",
+    "show_frontmatter": "false",
     "zoom": "1.0",
     "window_w": "900",
     "window_h": "1000",
@@ -242,6 +243,12 @@ def load_settings(*, path: Path | None = None) -> dict[str, str]:
     elif intro_seen in ("true", "false"):
         settings["intro_seen"] = intro_seen
 
+    show_frontmatter = data.get("show_frontmatter")
+    if isinstance(show_frontmatter, bool):
+        settings["show_frontmatter"] = "true" if show_frontmatter else "false"
+    elif show_frontmatter in ("true", "false"):
+        settings["show_frontmatter"] = show_frontmatter
+
     return settings
 
 
@@ -290,6 +297,12 @@ def save_settings(settings: dict[str, str], *, path: Path | None = None) -> None
             "intro_seen": (
                 "true"
                 if settings.get("intro_seen", _DEFAULT_SETTINGS["intro_seen"])
+                in (True, "true")
+                else "false"
+            ),
+            "show_frontmatter": (
+                "true"
+                if settings.get("show_frontmatter", _DEFAULT_SETTINGS["show_frontmatter"])
                 in (True, "true")
                 else "false"
             ),

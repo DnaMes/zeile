@@ -522,6 +522,7 @@ def render_page(
         body_font_id=settings["body_font"],
         code_font_id=settings["code_font"],
         reading_width=settings["reading_width"],
+        show_frontmatter=(settings.get("show_frontmatter") == "true"),
     )
     if images is not None:
         # The private image origin is allowed next to data:, and nothing else.
