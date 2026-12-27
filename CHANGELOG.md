@@ -7,6 +7,32 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-28
+
+### Added
+
+- Zero-JS scroll-driven reading progress bar (`.zeile-progress`) using CSS
+  `animation-timeline: scroll(root block)` with `@supports` fallback, hidden in print and
+  when `prefers-reduced-motion: reduce` is active.
+- Respect `prefers-reduced-motion` across all animations, transitions, and smooth scrolling
+  (`scroll-behavior: smooth` only under `prefers-reduced-motion: no-preference`).
+- Obsidian-style collapsible GFM callouts: `> [!NOTE]+` (expanded) and `> [!TIP]-` (collapsed)
+  render as `<details>`/`<summary>` elements with zero document JavaScript.
+- Extended inline Markdown syntax via `pymdownx.mark` (`==highlight==`), `pymdownx.caret`
+  (`^sup^`), and `pymdownx.tilde` (`~sub~`, `~~del~~`), styled to match the active theme.
+- Safe, opt-in YAML frontmatter metadata card (`show_frontmatter` in `settings.json`,
+  default `"false"`), rendered with bounded stdlib parsing and full HTML escaping.
+- Automatic language badges (`.code-lang-badge`) on fenced code blocks (both explicitly
+  tagged and auto-detected), matched by content cursor so indented blocks stay aligned.
+- Dedicated styling for `<details>`/`<summary>` blocks and `linenums` code gutters;
+  `enhance_code_blocks()` skips `<td class="linenos">` so line numbers never receive a copy button.
+
+### Fixed
+
+- Use `behavior: 'instant'` for programmatic reflow scroll anchoring and reload scroll
+  restoration so `scroll-behavior: smooth` never delays position recovery.
+- Expose `show_frontmatter` directly on `Viewer` instead of reading `self._persisted` in `reload()`.
+
 ## [0.6.2] — 2026-12-25
 
 ### Security

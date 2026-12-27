@@ -78,7 +78,7 @@ from preferences import (
 from view import Action, decide
 
 APP_ID = "com.erdlabs.zeile"
-__version__ = "0.6.2"
+__version__ = "0.7.0"
 
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.4, 3.0, 0.1
 # Only these schemes ever reach the system opener. A file: URI handed to
