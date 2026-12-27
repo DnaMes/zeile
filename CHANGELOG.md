@@ -321,7 +321,6 @@ handler for `.md` files (#41).
 - About dialog now shows the app icon, the current version, and the erdlabs
   logo, replacing the stock About dialog.
 
-
 ## [0.2.0] — 2026-09-16
 
 ### Added
