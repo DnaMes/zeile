@@ -122,6 +122,13 @@ html[data-width="wide"] {
 
 html {
   color-scheme: var(--color-scheme);
+  scrollbar-color: var(--accent) transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 body {
@@ -131,6 +138,87 @@ body {
   font-family: var(--font-body);
   font-size: 16px;
   line-height: var(--line-height);
+}
+
+/* Zero-JS scroll-driven reading progress indicator (progressive enhancement). */
+.zeile-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  pointer-events: none;
+  z-index: 100;
+  display: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .zeile-progress {
+      display: block;
+      animation: zeile-scroll-progress linear both;
+      animation-timeline: scroll(root block);
+    }
+  }
+}
+
+@keyframes zeile-scroll-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Optional YAML frontmatter metadata card. */
+.frontmatter-card {
+  margin: 0 0 1.8rem;
+  padding: 0.9rem 1.15rem;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-left: 3.5px solid var(--accent);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.frontmatter-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+
+.frontmatter-key {
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
+.frontmatter-value {
+  margin: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.frontmatter-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.frontmatter-tag {
+  display: inline-block;
+  padding: 0.1em 0.55em;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.82em;
+  line-height: 1.4;
 }
 
 .markdown-body {
@@ -384,6 +472,158 @@ pre code {
 
 .code-copy.copied .ic-check {
   display: block;
+}
+
+/* Optional language badge rendered post-sanitizer in the top-right corner
+   next to the copy button (never overlaps code text because the badge sits
+   above the code block content). */
+.code-lang-badge {
+  position: absolute;
+  top: 0.48rem;
+  right: 2.35rem;
+  z-index: 2;
+  padding: 0.12rem 0.48rem;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.85;
+}
+
+/* Line-number gutter styling for fenced code blocks with `linenums`. */
+.codehilite .linenos,
+.codehilite .linenodiv {
+  color: var(--muted);
+  user-select: none;
+}
+
+.codehilite table,
+.codehilite table.codehilitetable {
+  display: table;
+  width: 100%;
+  border: 0;
+  margin: 0;
+  background: transparent;
+}
+
+.codehilite table.codehilitetable tr,
+.codehilite table.codehilitetable td {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.codehilite table.codehilitetable td.linenos {
+  width: 1%;
+  vertical-align: top;
+}
+
+.codehilite table.codehilitetable td.linenos pre {
+  margin: 0;
+  padding: 1em 0.7em 1em 0.9em;
+  border-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  text-align: right;
+  color: var(--muted);
+}
+
+.codehilite table.codehilitetable td.code pre {
+  margin: 0;
+  border-left: 1px solid var(--border);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+/* Inline highlight (==text==) and refined sub/sup typography. */
+mark {
+  background: color-mix(in srgb, var(--warning) 28%, transparent);
+  color: var(--fg);
+  padding: 0.05em 0.25em;
+  border-radius: 4px;
+}
+
+sub,
+sup {
+  font-size: 0.78em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+sup {
+  top: -0.45em;
+}
+
+sub {
+  bottom: -0.25em;
+}
+
+/* Collapsible <details>/<summary> blocks and foldable GFM callouts. */
+details {
+  margin: 0 0 1em;
+  padding: 0.55em 0.95em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg);
+  list-style-position: inside;
+  user-select: none;
+}
+
+details > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+details[open] > summary {
+  margin-bottom: 0.6em;
+}
+
+details.admonition {
+  border: 0;
+  border-left: 0.25em solid var(--note);
+  border-radius: 0 6px 6px 0;
+  padding: 0.8em 1em;
+}
+
+details.admonition > summary.admonition-title {
+  list-style: none;
+  margin-bottom: 0;
+}
+
+details.admonition[open] > summary.admonition-title {
+  margin-bottom: 0.45em;
+}
+
+details.admonition > summary.admonition-title::-webkit-details-marker {
+  display: none;
+}
+
+details.admonition > summary.admonition-title::after {
+  content: "▸";
+  margin-left: auto;
+  font-size: 0.85em;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+details.admonition[open] > summary.admonition-title::after {
+  transform: rotate(90deg);
 }
 
 kbd {
@@ -704,10 +944,21 @@ li.task-list-item > input[type="checkbox"] {
   list-style: none;
 }
 
-/* Scrollbars pick up each theme's accent (progressive enhancement: engines
-   without scrollbar-color ignore it and keep their default scrollbar). */
-html {
-  scrollbar-color: var(--accent) transparent;
+/* Remove the duplicate scrollbar-color rule now placed on html above. */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .zeile-progress {
+    display: none !important;
+  }
 }
 
 @media print {
@@ -751,8 +1002,10 @@ html {
     color: #24292f;
   }
 
-  /* On-paper copies of the document don't need clickable affordances. */
-  .code-copy {
+  /* On-paper copies of the document don't need interactive affordances. */
+  .code-copy,
+  .code-lang-badge,
+  .zeile-progress {
     display: none;
   }
 

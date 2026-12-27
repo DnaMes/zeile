@@ -1382,6 +1382,9 @@ class Viewer(Gtk.ApplicationWindow):
                         body_font_id=self.body_font_id,
                         code_font_id=self.code_font_id,
                         reading_width=self.reading_width,
+                        show_frontmatter=(
+                            self._persisted.get("show_frontmatter") == "true"
+                        ),
                     ),
                 }
             )
