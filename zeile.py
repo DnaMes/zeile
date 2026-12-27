@@ -732,7 +732,8 @@ class Viewer(Gtk.ApplicationWindow):
             "if(r.bottom>4){anchor=blocks[i];top=r.top;break;}"
             "}"
             f"{js}"
-            "if(anchor){window.scrollBy(0,anchor.getBoundingClientRect().top-top);}"
+            "if(anchor){window.scrollBy("
+            "{top:anchor.getBoundingClientRect().top-top,behavior:'instant'});}"
             "})();"
         )
         self.view.run_js(anchored)
@@ -992,9 +993,9 @@ class Viewer(Gtk.ApplicationWindow):
             # clamped to the new document height (it may have shrunk).
             y = max(0, self._scroll_to_restore)
             self.view.run_js(
-                f"window.scrollTo(0, Math.min({y}, "
+                f"window.scrollTo({{top: Math.min({y}, "
                 "Math.max(0, document.documentElement.scrollHeight "
-                "- window.innerHeight)));"
+                "- window.innerHeight)), behavior: 'instant'});"
             )
 
     def _populate_toc(self, *_args) -> bool:

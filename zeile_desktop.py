@@ -990,7 +990,7 @@ class Shell:
             return
         js = f"document.documentElement.style.zoom={self.zoom!r};"
         if self._scroll:
-            js += f"window.scrollTo(0,{int(self._scroll)});"
+            js += f"window.scrollTo({{top:{int(self._scroll)},behavior:'instant'}});"
         self.backend.run_js(js)
 
     def poll_file(self) -> None:

@@ -312,7 +312,7 @@ def test_reload_restores_scroll_after_load(shell: zd.Shell, doc: Path) -> None:
     shell.backend.scroll = 420
     shell.reload()
     shell.on_loaded()
-    assert "window.scrollTo(0,420)" in shell.backend.js[-1]
+    assert "window.scrollTo({top:420,behavior:'instant'})" in shell.backend.js[-1]
 
 
 # -- navigation policy ------------------------------------------------------- #
