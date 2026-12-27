@@ -233,6 +233,7 @@ def test_reload_restores_the_offset_only_when_asked(
         body_font_id="system",
         code_font_id="system",
         reading_width="standard",
+        show_frontmatter=False,
         _scroll_to_restore=-1,
         _pending_restore_scroll=False,
         view=SimpleNamespace(

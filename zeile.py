@@ -334,6 +334,7 @@ class Viewer(Gtk.ApplicationWindow):
         self.settings_path = settings_path
         self._persisted = load_settings(path=settings_path)
         self.reading_width = _coerce_reading_width(self._persisted["reading_width"])
+        self.show_frontmatter = self._persisted.get("show_frontmatter") == "true"
         self.set_default_size(
             int(self._persisted["window_w"]), int(self._persisted["window_h"])
         )
@@ -1382,9 +1383,7 @@ class Viewer(Gtk.ApplicationWindow):
                         body_font_id=self.body_font_id,
                         code_font_id=self.code_font_id,
                         reading_width=self.reading_width,
-                        show_frontmatter=(
-                            self._persisted.get("show_frontmatter") == "true"
-                        ),
+                        show_frontmatter=self.show_frontmatter,
                     ),
                 }
             )
