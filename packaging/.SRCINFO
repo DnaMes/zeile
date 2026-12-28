@@ -1,6 +1,6 @@
 pkgbase = zeile
 	pkgdesc = Small, fast GTK4 markdown viewer with live reload, themes and Mermaid support
-	pkgver = 0.7.0
+	pkgver = 0.8.0
 	pkgrel = 1
 	url = https://github.com/DnaMes/zeile
 	arch = any
@@ -13,7 +13,7 @@ pkgbase = zeile
 	depends = python-nh3
 	depends = python-pymdown-extensions
 	optdepends = mermaid-cli: render ```mermaid fences (npm install -g @mermaid-js/mermaid-cli)
-	source = zeile-0.7.0.tar.gz::https://github.com/DnaMes/zeile/archive/refs/tags/v0.7.0.tar.gz
-	sha256sums = f49e1adfc1a0009c069d85d5b22280644a84f6e5c3cee9ec3367f6f9aec6ce1e
+	source = zeile-0.8.0.tar.gz::https://github.com/DnaMes/zeile/archive/refs/tags/v0.8.0.tar.gz
+	sha256sums = 8656908b2f299058df4941921f21625ee0d9b8b03e05e17dae69edaf09e0d669
 
 pkgname = zeile
