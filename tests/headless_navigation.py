@@ -63,6 +63,9 @@ def run() -> None:
         )
 
         def on_activate(a) -> None:
+            # Without this the app opens its own window on top. The compositor then sends
+            # this one no frames, and smooth scrolling never moves.
+            a.stop_emission_by_name("activate")
             win = zeile.Viewer(
                 a,
                 md,
