@@ -12,6 +12,7 @@ VERSION = re.search(
     r'^version\s*=\s*"([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M
 ).group(1)
 ICON_PNG = ROOT / "icons" / "hicolor" / "512x512" / "apps" / "zeile.png"
+ICON_ICO = ROOT / "packaging" / "windows" / "zeile.ico"
 
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata  # noqa: E402
 
@@ -66,7 +67,8 @@ exe = EXE(  # noqa: F821
     exclude_binaries=True,
     name="zeile",
     console=False,
-    icon=str(ICON_PNG),  # Pillow converts it to .ico / .icns
+    # the .ico carries the small sizes as drawn; for macOS Pillow converts the PNG to .icns
+    icon=str(ICON_ICO if sys.platform == "win32" else ICON_PNG),
     # Finder hands a double-clicked file over as an Apple Event, not as argv.
     argv_emulation=(sys.platform == "darwin"),
 )

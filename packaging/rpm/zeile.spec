@@ -39,6 +39,7 @@ packaging/stage.sh %{buildroot} %{_prefix}
 %{_datadir}/zeile
 %{_datadir}/applications/zeile.desktop
 %{_datadir}/icons/hicolor/*/apps/zeile.*
+%{_datadir}/icons/hicolor/symbolic/apps/zeile-symbolic.svg
 %{_mandir}/man1/zeile.1*
 %{_mandir}/de/man1/zeile.1*
 %{_datadir}/bash-completion/completions/zeile

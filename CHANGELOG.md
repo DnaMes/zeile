@@ -7,6 +7,25 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-28
+
+### Added
+
+- A symbolic icon (`zeile-symbolic`) for desktops that draw app icons in one colour (#69).
+- A zeile logo with wordmark for light and dark backgrounds (`docs/logo/`), shown in the README (#69).
+
+### Changed
+
+- New app icon: a Z whose last line is still being written, with a block cursor at its end. It is the
+  same mark at every size, drawn on whole pixels up to 32 px; the old one was the erdlabs mark above
+  three bars and turned into an unrelated caret below 48 px (#69).
+- The Windows program and its installer carry a proper `.ico` with every size; the installer showed
+  the Inno Setup default before (#69).
+
+### Fixed
+
+- The software-centre metadata lists 0.7.0, which was missing from its release history (#69).
+
 ## [0.7.0] — 2026-12-28
 
 ### Added

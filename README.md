@@ -1,4 +1,9 @@
-# zeile
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/zeile-logo-dark.svg">
+    <img src="docs/logo/zeile-logo-light.svg" alt="zeile" height="140">
+  </picture>
+</h1>
 
 A small GTK4 markdown viewer for Linux, with Mermaid diagram support.
 
@@ -46,6 +51,7 @@ your package manager if one is missing. It writes:
 | `~/.local/share/applications/zeile.desktop`            | desktop entry + mime association   |
 | `~/.local/share/icons/hicolor/scalable/apps/zeile.svg` | icon                               |
 | `~/.local/share/icons/hicolor/*/apps/zeile.png`        | PNG icon sizes 16×16 to 512×512    |
+| `~/.local/share/icons/hicolor/symbolic/apps/zeile-symbolic.svg` | one-colour icon |
 
 Then it sets itself as the default handler for `text/markdown`, so double-clicking
 a `.md` file in the file manager opens it. `./install.sh --uninstall` removes it again.
@@ -443,8 +449,8 @@ See also: [CHANGELOG.md](CHANGELOG.md), [PRIVACY.md](PRIVACY.md),
 
 | Path | What | Provenance |
 |---|---|---|
-| `assets/zeile.svg` | Application icon, source of truth | Own-made for this project (erdlabs, 2026-10-25), composed by `scripts/build_icons.py`: the erdlabs mark from the label's `brand/logo/logo.svg` plus a text-line and caret motif, colours from the label palette. GPL-3.0-or-later. |
-| `icons/hicolor/**` | Installed icon set (`scalable` plus one PNG per size, 16 to 512 px); the 512 px PNG is also the product logo of the launch sequence | Generated from `assets/zeile.svg` by `scripts/build_icons.py`; re-run it after a brand change. GPL-3.0-or-later. |
+| `assets/zeile.svg` | Application icon | Own-made for this project (erdlabs, 2026-12-28), drawn as vector shapes by `scripts/build_icons.py`: a Z whose last line ends in a block cursor, colours from the label palette. GPL-3.0-or-later. |
+| `icons/hicolor/**`, `packaging/windows/zeile.ico`, `docs/logo/**` | Installed icon set (`scalable`, `symbolic`, one PNG per size from 16 to 512 px), the Windows icon and the logo with wordmark; the 512 px PNG is also the product logo of the launch sequence | Written by `scripts/build_icons.py` from the same shapes, no font involved; re-run it after a brand change. GPL-3.0-or-later. |
 | `assets/logo_erdlabs.png` | erdlabs mark in the About dialog and the first-start intro | Copied 2026-09-11 from the label's own generated `brand/logo/icon_xxxhdpi_192.png`; not third-party. GPL-3.0-or-later as a file, subject to the trademark note below. |
 | `assets/style.css` | Rendering stylesheet | Original work for this project. |
 | `assets/themes.css` | Theme and font variables (20 themes) | Original work; colour values transcribed from each theme's published palette (Catppuccin, Solarized, Gruvbox, Nord, Dracula, Rosé Pine, Tokyo Night, GitHub). |

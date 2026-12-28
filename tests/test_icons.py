@@ -54,6 +54,36 @@ def test_scalable_svg_matches_assets_copy() -> None:
     assert scalable.read_bytes() == (REPO / "assets" / f"{ICON_NAME}.svg").read_bytes()
 
 
+def test_every_installer_ships_the_symbolic_icon() -> None:
+    assert (HICOLOR / "symbolic" / "apps" / f"{ICON_NAME}-symbolic.svg").is_file()
+    for name in (
+        "install.sh",
+        "packaging/stage.sh",
+        "packaging/rpm/zeile.spec",
+        "packaging/flatpak/com.erdlabs.zeile.yml",
+        "packaging/flatpak/com.erdlabs.zeile.flathub.yml",
+    ):
+        assert "-symbolic.svg" in (REPO / name).read_text(encoding="utf-8"), name
+
+
+def test_windows_icon_has_the_sizes_windows_asks_for() -> None:
+    data = (REPO / "packaging" / "windows" / "zeile.ico").read_bytes()
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert (reserved, kind) == (0, 1), "not an .ico"
+    # one 16-byte directory entry per image; width 0 means 256
+    widths = {data[6 + 16 * i] or 256 for i in range(count)}
+    assert {16, 24, 32, 48, 256} <= widths
+
+
+def test_newest_release_is_in_the_software_centre_metadata() -> None:
+    flatpak = REPO / "packaging" / "flatpak"
+    metainfo = (flatpak / "com.erdlabs.zeile.metainfo.xml").read_text(encoding="utf-8")
+    pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    version = re.search(r'^version = "([^"]+)"', pyproject, re.M)
+    first = re.search(r'<release version="([^"]+)"', metainfo)
+    assert version and first and first.group(1) == version.group(1)
+
+
 def test_desktop_icon_resolves_to_installed_icon() -> None:
     # Which hicolor files an install actually lays down (install.sh's list).
     install_sh = (REPO / "install.sh").read_text(encoding="utf-8")

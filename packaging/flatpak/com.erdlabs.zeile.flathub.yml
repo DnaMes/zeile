@@ -34,6 +34,7 @@ modules:
       - install -Dm 644 packaging/flatpak/com.erdlabs.zeile.desktop /app/share/applications/com.erdlabs.zeile.desktop
       - install -Dm 644 packaging/flatpak/com.erdlabs.zeile.metainfo.xml /app/share/metainfo/com.erdlabs.zeile.metainfo.xml
       - install -Dm 644 icons/hicolor/scalable/apps/zeile.svg /app/share/icons/hicolor/scalable/apps/com.erdlabs.zeile.svg
+      - install -Dm 644 icons/hicolor/symbolic/apps/zeile-symbolic.svg /app/share/icons/hicolor/symbolic/apps/com.erdlabs.zeile-symbolic.svg
       - |
         for size in 16 24 32 48 64 128 256 512; do
           install -Dm 644 "icons/hicolor/${size}x${size}/apps/zeile.png" \

@@ -26,6 +26,7 @@ DefaultDirName={autopf}\zeile
 DefaultGroupName=zeile
 DisableProgramGroupPage=yes
 UninstallDisplayName=zeile
+SetupIconFile=zeile.ico
 UninstallDisplayIcon={app}\zeile.exe
 LicenseFile={#SourceDir}\LICENSE
 OutputDir={#OutputDir}

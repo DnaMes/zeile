@@ -71,6 +71,18 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="0.8.0" date="2026-12-28">
+      <description>
+        <p>New app icon and logo: a Z whose last line is still being written. There is a one-colour version for desktops that use symbolic icons.</p>
+        <p xml:lang="de">Neues App-Icon und Logo: ein Z, dessen letzte Zeile noch geschrieben wird. Für Oberflächen mit symbolischen Icons gibt es eine einfarbige Fassung.</p>
+      </description>
+    </release>
+    <release version="0.7.0" date="2026-12-28">
+      <description>
+        <p>Reading progress bar, collapsible callouts, highlight, superscript and subscript, language badges on code blocks, and an optional card for YAML frontmatter.</p>
+        <p xml:lang="de">Lesefortschritt, einklappbare Hinweise, Markierungen, Hoch- und Tiefstellung, Sprachangabe an Codeblöcken und eine optionale Karte für YAML-Frontmatter.</p>
+      </description>
+    </release>
     <release version="0.6.2" date="2026-12-25">
       <description>
         <p>Security: with an older nh3 library a crafted file could put unsanitized HTML into the page; images that point at devices are no longer loaded. Large documents render up to six times faster, and a render that takes too long is stopped.</p>

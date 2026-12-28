@@ -61,6 +61,8 @@ for size in 16 24 32 48 64 128 256 512; do
 done
 install -Dm 644 icons/hicolor/scalable/apps/zeile.svg \
     "$DESTDIR$PREFIX/share/icons/hicolor/scalable/apps/zeile.svg"
+install -Dm 644 icons/hicolor/symbolic/apps/zeile-symbolic.svg \
+    "$DESTDIR$PREFIX/share/icons/hicolor/symbolic/apps/zeile-symbolic.svg"
 
 # Man pages and shell completions (mode 644; leave ungzipped).
 install -Dm 644 man/zeile.1 "$DESTDIR$PREFIX/share/man/man1/zeile.1"
