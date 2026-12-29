@@ -620,7 +620,7 @@ def test_details_in_prose_still_work():
 
 
 def test_themes_do_not_reach_the_printed_page():
-    """Every theme and dark palette sits in a screen media query, so prints stay light (#71)."""
+    """Themes and dark palettes sit in screen media queries, so prints stay light (#71)."""
     for name in ("style.css", "themes.css"):
         css = read_asset(name)
         blocks = re.findall(r"@media ([^{]*)\{((?:[^{}]|\{[^{}]*\})*)\}", css)
