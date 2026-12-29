@@ -2,12 +2,14 @@
   --color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --color-scheme: dark;
   }
 }
 
+/* Themes are for the screen: a print or PDF keeps the light base palette. */
+@media screen {
 html[data-theme="github-light"] {
   --color-scheme: light;
   --bg: #ffffff;
@@ -966,6 +968,7 @@ html[data-theme="monokai"] {
   --syn-added-bg: #1f3812;
   --syn-removed-fg: #f92672;
   --syn-removed-bg: #4c1224;
+}
 }
 
 html[data-font-body="system"] { --font-body: "-apple-system", "Segoe UI", "Adwaita Sans", "Noto Sans", "Helvetica Neue", Arial, sans-serif; }

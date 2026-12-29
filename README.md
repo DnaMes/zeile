@@ -268,8 +268,8 @@ clear error instead of silently failing.
 
 #### Print / PDF export
 
-The print dialog and PDF export need GTK4's print backends. Some recent GTK 4
-builds (e.g. Arch's `gtk4 1:4.22.4`) no longer ship them; on such systems zeile
+The print dialog and PDF export need GTK4's print backends. Some GTK 4.22
+builds (e.g. Arch's `gtk4 1:4.22.4`) did not ship them, 4.24 has them again; without them zeile
 detects that at start-up and shows both buttons disabled with a tooltip instead of
 failing silently. Everything else is unaffected.
 

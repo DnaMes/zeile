@@ -11,9 +11,12 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("WebKit", "6.0")
 
-from gi.repository import Gio, Gtk, WebKit  # noqa: E402
+from gi.repository import Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from view import Action, Decision  # noqa: E402
+
+# GTK's own string and translation; a constant keeps it out of po/zeile.pot.
+GTK_FILE_PRINTER = "Print to File"
 
 
 class WebKitGtkView:
@@ -105,6 +108,8 @@ class WebKitGtkView:
 
     def export_pdf(self, uri: str) -> None:
         settings = Gtk.PrintSettings()
+        # Without a name the job goes to the default printer, on paper.
+        settings.set_printer(GLib.dgettext("gtk40", GTK_FILE_PRINTER))
         settings.set("output-uri", uri)
         settings.set("output-file-format", "pdf")
         op = WebKit.PrintOperation.new(self.widget)
