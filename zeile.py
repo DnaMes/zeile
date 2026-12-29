@@ -80,7 +80,7 @@ from view import Action, Decision, decide  # noqa: E402
 from webkitgtk_view import WebKitGtkView  # noqa: E402
 
 APP_ID = "com.erdlabs.zeile"
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 # The names above are re-exported on purpose: tests, scripts and the headless
 # GUI matrix have always reached them as `zeile.X`, and the split into modules
@@ -124,20 +124,20 @@ __all__ = [
 
 
 def print_backends_available() -> bool:
-    """Whether GTK4 ships at least one print backend module.
+    """Whether this GTK4 can print, to paper or to a file.
 
-    Recent GTK 4 releases (e.g. Arch's gtk4 1:4.22.4) no longer bundle the
-    unix print backends, and nothing provides them separately -- without
-    them WebKitPrintOperation quietly produces no file and no dialog. There
-    is no public GTK API for enumerating backends, so this checks the
-    well-known module directories. If a gtk-4.0 module tree exists at all,
-    its verdict is trusted (a tree without printbackends/*.so means the
-    backends are genuinely absent); only when no gtk-4.0 tree is found at
-    all does this fall back to "available" -- buttons stay enabled, worst
-    case is the old silent no-op.
+    GTK 4.24 (Arch) compiles its backends in and registers them on the
+    "gtk-print-backend" extension point. Older builds load them as modules
+    from gtk-4.0/*/printbackends/, and 4.22 on Arch had neither: there
+    WebKitPrintOperation quietly produced no file and no dialog. When no
+    gtk-4.0 module tree is found at all, printing counts as available --
+    worst case is that silent no-op.
     """
     import glob
 
+    point = Gio.IOExtensionPoint.lookup("gtk-print-backend")
+    if point is not None and point.get_extensions():
+        return True
     found_module_tree = False
     for libdir in ("/usr/lib", "/usr/lib64"):
         for version_dir in glob.glob(f"{libdir}/gtk-4.0/*"):
@@ -453,7 +453,7 @@ class Viewer(Gtk.ApplicationWindow):
             _a11y_label(export_button, _("Export PDF"))
             _a11y_label(print_button, _("Print"))
         else:
-            # GTK 4.22+ ships no print backends on some distros; the buttons
+            # GTK 4.22 shipped no print backends on some distros; the buttons
             # would silently no-op. Degrade visibly instead.
             reason = _("Unavailable: GTK4 print backends are missing on this system")
             for button in (export_button, print_button):

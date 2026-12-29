@@ -36,7 +36,13 @@ def _can_run() -> bool:
 
 @pytest.mark.skipif(not _can_run(), reason="needs cage + Wayland session + gi")
 @pytest.mark.parametrize(
-    "script_name", ["headless_gui.py", "headless_navigation.py", "headless_render.py"]
+    "script_name",
+    [
+        "headless_gui.py",
+        "headless_navigation.py",
+        "headless_render.py",
+        "headless_print.py",
+    ],
 )
 def test_headless_gui_matrix(script_name: str) -> None:
     repo = Path(__file__).resolve().parent.parent
