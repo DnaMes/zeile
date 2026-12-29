@@ -617,3 +617,13 @@ def test_details_in_prose_still_work():
     )
     assert "<details>" in body and "<summary>More</summary>" in body
     assert codes == ["code\n"]
+
+
+def test_themes_do_not_reach_the_printed_page():
+    """Every theme and dark palette sits in a screen media query, so prints stay light (#71)."""
+    for name in ("style.css", "themes.css"):
+        css = read_asset(name)
+        blocks = re.findall(r"@media ([^{]*)\{((?:[^{}]|\{[^{}]*\})*)\}", css)
+        assert all(q.startswith("screen") for q, _ in blocks if "color-scheme: dark" in q)
+        screen = "".join(body for q, body in blocks if q.strip() == "screen")
+        assert screen.count("html[data-theme=") == css.count("html[data-theme=")

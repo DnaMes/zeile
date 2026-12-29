@@ -14,6 +14,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - Print and PDF export were switched off on GTK 4.24, whose print backends are compiled in. zeile now asks
   GTK for them instead of only looking for module files (#71).
 - The PDF export always writes the file. It did not name a printer, and GTK then takes the default one (#71).
+- Prints and PDFs use the light palette with every theme. A dark theme printed a dark page with a heading that
+  could hardly be read (#71).
 
 ## [0.8.0] — 2026-12-28
 

@@ -73,8 +73,8 @@
   <releases>
     <release version="0.8.1" date="2026-12-29">
       <description>
-        <p>Print and PDF export work again on GTK 4.24, and the PDF export always writes a file instead of using the default printer.</p>
-        <p xml:lang="de">Drucken und PDF-Export funktionieren mit GTK 4.24 wieder, und der PDF-Export schreibt immer eine Datei, statt den Standarddrucker zu nehmen.</p>
+        <p>Print and PDF export work again on GTK 4.24, and the PDF export always writes a file instead of using the default printer. Prints use light colours with every theme.</p>
+        <p xml:lang="de">Drucken und PDF-Export funktionieren mit GTK 4.24 wieder, und der PDF-Export schreibt immer eine Datei, statt den Standarddrucker zu nehmen. Gedruckt wird mit jedem Design hell.</p>
       </description>
     </release>
     <release version="0.8.0" date="2026-12-28">
